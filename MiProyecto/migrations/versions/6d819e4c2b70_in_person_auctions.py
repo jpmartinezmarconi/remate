@@ -4,7 +4,7 @@ import sqlalchemy as sa
 
 
 revision = "6d819e4c2b70"
-down_revision = "9c2a7f4e1b63"
+down_revision = "3f7b2c9d1a60"
 branch_labels = None
 depends_on = None
 

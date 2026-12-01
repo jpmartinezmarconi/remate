@@ -43,6 +43,9 @@ class PrivateAreaConfig:
     PUBLIC_BASE_URL = "https://remate.example.test"
     SQLALCHEMY_DATABASE_URI = "sqlite://"
     SQLALCHEMY_TRACK_MODIFICATIONS = False
+    CLOUD_NAME_CLOUDINARY = "test-cloud"
+    API_KEY_CLOUDINARY = "test-key"
+    API_SECRET_CLOUDINARY = "test-secret"
 
 
 class PrivateAreaTest(unittest.TestCase):
@@ -62,6 +65,15 @@ class PrivateAreaTest(unittest.TestCase):
         self.addCleanup(self.bid_notification_patcher.stop)
         self.addCleanup(self.outbid_notification_patcher.stop)
         self.addCleanup(self.purchase_notification_patcher.stop)
+        self.photo_upload_patcher = patch(
+            "routes.private_area.upload_photo",
+            return_value=(
+                "https://res.cloudinary.com/test-cloud/image/upload/v1/remate/photo.png",
+                "remate/photo",
+            ),
+        )
+        self.photo_upload = self.photo_upload_patcher.start()
+        self.addCleanup(self.photo_upload_patcher.stop)
         self.app = create_app(PrivateAreaConfig)
         self.client = self.app.test_client()
         with self.app.app_context():
@@ -191,6 +203,28 @@ class PrivateAreaTest(unittest.TestCase):
             self.assertIn(f'href="/subasta/{auction_id}"', page)
         self.assertIn("home-slider.js", page)
 
+    def test_active_page_aggregates_bid_counts_in_one_query(self):
+        self.login()
+        for index in range(3):
+            self.create_lot(f"COUNT-{index}")
+
+        statements = []
+
+        def capture_statement(connection, cursor, statement, parameters, context, executemany):
+            if "count(bid.id)" in statement.lower():
+                statements.append(statement)
+
+        with self.app.app_context():
+            event.listen(db.engine, "before_cursor_execute", capture_statement)
+            try:
+                response = self.client.get("/subastas-activas")
+            finally:
+                event.remove(db.engine, "before_cursor_execute", capture_statement)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(len(statements), 1)
+        self.assertIn("GROUP BY", statements[0].upper())
+
     def create_lot(self, lot_number, *, featured=False, photos=None, **overrides):
         group_name = overrides.pop("group_name", "Colección")
         if group_name not in self.created_groups:
@@ -290,8 +324,9 @@ class PrivateAreaTest(unittest.TestCase):
         detail = self.client.get(f"/subasta/{auction_id}").get_data(as_text=True)
         self.assertIn("exclusivamente en el local", detail)
         self.assertNotIn("Precio inicial", detail)
-        help_response = self.client.post("/api/ayuda", json={"message": "LOCAL-01"})
-        self.assertIn("exclusivamente en el local", help_response.get_json()["reply"])
+        from routes.help import _answer
+        with self.app.test_request_context():
+            self.assertIn("exclusivamente en el local", _answer("LOCAL-01")[0])
 
         edited_end = end + timedelta(hours=1)
         edit = self.client.post(
@@ -683,6 +718,10 @@ class PrivateAreaTest(unittest.TestCase):
         home = self.client.get("/")
         self.assertIn(b"Art\xc3\xadculo U-01", home.data)
         self.assertIn(b"3 unidades", home.data)
+        self.assertIn(
+            b"https://res.cloudinary.com/test-cloud/image/upload/v1/remate/photo.png",
+            home.data,
+        )
         active = self.client.get("/subastas-activas")
         self.assertIn(b"Colecci\xc3\xb3n", active.data)
         detail = self.client.get(f"/subasta/{auction_id}")
@@ -693,8 +732,115 @@ class PrivateAreaTest(unittest.TestCase):
         self.assertIn(b'data-lightbox-next', detail.data)
         self.assertIn(b'photo-lightbox.js', detail.data)
         image_response = self.client.get(f"/area-privada/fotos/{image_id}")
-        self.assertEqual(image_response.status_code, 200)
-        self.assertEqual(image_response.mimetype, "image/png")
+        self.assertEqual(image_response.status_code, 302)
+        self.assertEqual(
+            image_response.headers["Cache-Control"],
+            "public, max-age=31536000, immutable",
+        )
+        self.assertEqual(
+            image_response.location,
+            "https://res.cloudinary.com/test-cloud/image/upload/v1/remate/photo.png",
+        )
+        with self.app.app_context():
+            self.assertIsNone(db.session.get(AuctionImage, image_id).data)
+
+    def test_failed_photo_upload_does_not_create_lot(self):
+        self.login()
+        self.photo_upload.side_effect = ValueError("Cloudinary unavailable")
+        response = self.create_lot(
+            "FAIL-01", photos=[(BytesIO(b"\x89PNG\r\n\x1a\nimage"), "foto.png")]
+        )
+        self.assertIn("No se pudieron subir las fotos", response.get_data(as_text=True))
+        with self.app.app_context():
+            self.assertEqual(Auction.query.count(), 0)
+
+    def test_partial_upload_failure_cleans_previously_uploaded_photos(self):
+        self.login()
+        self.photo_upload.side_effect = [
+            ("https://res.cloudinary.com/test-cloud/image/upload/v1/first.png", "remate/first"),
+            ValueError("Cloudinary unavailable"),
+        ]
+        with patch("routes.private_area.discard_uploaded_photos") as discard:
+            response = self.create_lot("FAIL-02", photos=[
+                (BytesIO(b"\x89PNG\r\n\x1a\nfirst"), "first.png"),
+                (BytesIO(b"\x89PNG\r\n\x1a\nsecond"), "second.png"),
+            ])
+        self.assertIn("No se pudieron subir las fotos", response.get_data(as_text=True))
+        self.assertEqual(discard.call_args.args[0][0].cloud_public_id, "remate/first")
+        with self.app.app_context():
+            self.assertEqual(Auction.query.count(), 0)
+
+    def test_cloudinary_upload_uses_configured_credentials_and_validates_response(self):
+        from app.photo_storage import upload_photo
+
+        with self.app.app_context(), patch("app.photo_storage.cloudinary.uploader.upload") as upload:
+            upload.return_value = {
+                "public_id": "remate/test",
+                "secure_url": "https://res.cloudinary.com/test-cloud/image/upload/v1/remate/test.png",
+            }
+            url, public_id = upload_photo(b"image", "remate/test")
+            self.assertEqual(public_id, "remate/test")
+            self.assertEqual(url, upload.return_value["secure_url"])
+            self.assertEqual(upload.call_args.kwargs["cloud_name"], "test-cloud")
+            self.assertEqual(upload.call_args.kwargs["api_key"], "test-key")
+            self.assertEqual(upload.call_args.kwargs["api_secret"], "test-secret")
+            upload.return_value["secure_url"] = "https://example.test/photo.png"
+            with self.assertRaises(ValueError):
+                upload_photo(b"image", "remate/test")
+
+    def test_legacy_photo_remains_available_before_migration(self):
+        self.login()
+        self.create_lot("LEGACY-01")
+        with self.app.app_context():
+            image = AuctionImage(
+                auction=Auction.query.one(), filename="old.png",
+                content_type="image/png", data=b"legacy-image"
+            )
+            db.session.add(image)
+            db.session.commit()
+            image_id = image.id
+        response = self.client.get(f"/area-privada/fotos/{image_id}")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data, b"legacy-image")
+        self.assertEqual(
+            response.headers["Cache-Control"],
+            "public, max-age=31536000, immutable",
+        )
+
+    def test_migration_verifies_image_before_removing_database_bytes(self):
+        self.login()
+        self.create_lot("MIG-01")
+        data = b"\x89PNG\r\n\x1a\noriginal"
+        with self.app.app_context():
+            auction = Auction.query.one()
+            image = AuctionImage(
+                auction=auction, filename="old.png", content_type="image/png", data=data
+            )
+            db.session.add(image)
+            db.session.commit()
+            photo_id = image.id
+
+        with patch("app.photo_storage.upload_photo", return_value=(
+            "https://res.cloudinary.com/test-cloud/image/upload/v1/old.png",
+            "remate/migrated/old",
+        )), patch("app.photo_storage.urlopen") as open_url:
+            open_url.return_value.__enter__.return_value.read.return_value = b"wrong"
+            result = self.app.test_cli_runner().invoke(args=["migrate-photos-to-cloudinary"])
+            self.assertNotEqual(result.exit_code, 0)
+            with self.app.app_context():
+                image = db.session.get(AuctionImage, photo_id)
+                self.assertEqual(image.data, data)
+                self.assertIsNone(image.cloud_url)
+
+            open_url.return_value.__enter__.return_value.read.return_value = data
+            result = self.app.test_cli_runner().invoke(args=["migrate-photos-to-cloudinary"])
+            self.assertEqual(result.exit_code, 0, result.output)
+            with self.app.app_context():
+                image = db.session.get(AuctionImage, photo_id)
+                self.assertIsNone(image.data)
+                self.assertEqual(image.cloud_public_id, "remate/migrated/old")
+            result = self.app.test_cli_runner().invoke(args=["migrate-photos-to-cloudinary"])
+            self.assertIn("Fotos migradas en esta ejecución: 0", result.output)
 
     def test_creates_groups_separately_and_assigns_lots_to_them(self):
         self.login()
@@ -910,7 +1056,9 @@ class PrivateAreaTest(unittest.TestCase):
 
     def test_finished_lot_can_be_relaunched_without_losing_previous_bids(self):
         self.login()
-        self.create_lot("RELIST-01")
+        self.create_lot(
+            "RELIST-01", photos=[(BytesIO(b"\x89PNG\r\n\x1a\nimage"), "photo.png")]
+        )
         user_id = self.login_user()
         with self.app.app_context():
             previous = Auction.query.one()
@@ -970,6 +1118,11 @@ class PrivateAreaTest(unittest.TestCase):
             self.assertEqual(relaunch.starting_price, Decimal("200.00"))
             self.assertEqual(relaunch.current_price, Decimal("200.00"))
             self.assertEqual(relaunch.bid_count, 0)
+            self.assertEqual(relaunch.photos[0].cloud_url, previous.photos[0].cloud_url)
+            self.assertEqual(
+                relaunch.photos[0].cloud_public_id, previous.photos[0].cloud_public_id
+            )
+            self.assertIsNone(relaunch.photos[0].data)
             self.assertTrue(relaunch.is_upcoming)
             self.assertEqual(relaunch.closes_at_montevideo.hour, 22)
 
@@ -1187,6 +1340,25 @@ class PrivateAreaTest(unittest.TestCase):
             self.assertEqual(AuctionPayment.query.one().status, "pending")
         self.assertIn("Elegir cómo pagar", self.client.get("/cuenta").get_data(as_text=True))
 
+    def test_account_lists_finished_participated_lots_for_24_hours(self):
+        self.login()
+        self.create_lot("RECENT-01")
+        self.create_lot("OLD-01")
+        winner_id = self.login_user("other-winner")
+        loser_id = self.login_user("loser")
+        with self.app.app_context():
+            now = datetime.now(timezone.utc).replace(tzinfo=None)
+            for lot, hours in (("RECENT-01", 2), ("OLD-01", 25)):
+                auction = Auction.query.filter_by(lot_number=lot).one()
+                auction.starts_at = now - timedelta(hours=hours + 1)
+                auction.closes_at = now - timedelta(hours=hours)
+                db.session.add(Bid(amount=100, auction=auction, user_id=loser_id))
+                db.session.add(Bid(amount=150, auction=auction, user_id=winner_id))
+            db.session.commit()
+        page = self.client.get("/cuenta").get_data(as_text=True)
+        self.assertIn("Artículo RECENT-01", page)
+        self.assertNotIn("Artículo OLD-01", page)
+
     def test_existing_payment_method_is_preserved_when_marked_paid(self):
         self.login()
         self.create_lot("PAY-EXISTING")
@@ -1312,8 +1484,8 @@ class PrivateAreaTest(unittest.TestCase):
         self.assertIn("Artículo LIVE-01", active_page)
         self.assertIn("data-auction-countdown", active_page)
         self.assertNotIn("Artículo FUTURE-01", active_page)
-        self.assertIn("Artículo SOLD-01", active_page)
-        self.assertIn("SUBASTADO", active_page)
+        self.assertNotIn("Artículo SOLD-01", active_page)
+        self.assertNotIn("Lotes subastados", active_page)
         self.assertIn("Artículo ENDED-01", active_page)
         self.assertIn("Artículo FUTURE-01", upcoming_page)
         self.assertNotIn("Artículo LIVE-01", upcoming_page)
@@ -1324,7 +1496,7 @@ class PrivateAreaTest(unittest.TestCase):
         )
         with self.app.app_context():
             sold_id = Auction.query.filter_by(lot_number="SOLD-01").one().id
-        self.assertIn(f'href="/subasta/{sold_id}"', active_page)
+        self.assertNotIn(f'href="/subasta/{sold_id}"', active_page)
         result_page = self.client.get(f"/subasta/{sold_id}")
         self.assertEqual(result_page.status_code, 200)
         result_html = result_page.get_data(as_text=True)

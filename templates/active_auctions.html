@@ -13,8 +13,8 @@
         <h2 class="auction-group-title">{{ group_name }}</h2>
         <div class="row g-3">
           {% for auction in group_auctions %}
-            <div class="col-sm-6 col-lg-4 col-xl-3"{% if not auction.bid_count %} data-unsold-expire-delay="{{ ((auction.closes_at_montevideo.timestamp() - now_timestamp + (0 if auction.is_in_person else 86400)) * 1000)|round(0, 'ceil')|int }}"{% endif %}>
-              {{ render_auction_card(auction, cover_photos.get(auction.id), favorite_auction_ids) }}
+            <div class="col-sm-6 col-lg-4 col-xl-3"{% if not bid_counts.get(auction.id, 0) %} data-unsold-expire-delay="{{ ((auction.closes_at_montevideo.timestamp() - now_timestamp + (0 if auction.is_in_person else 86400)) * 1000)|round(0, 'ceil')|int }}"{% endif %}>
+              {{ render_auction_card(auction, cover_photos.get(auction.id), favorite_auction_ids, bid_counts.get(auction.id, 0)) }}
             </div>
           {% endfor %}
         </div>
@@ -39,24 +39,7 @@
       <div class="row g-3">
         {% for auction in unsold_auctions %}
           <div class="col-sm-6 col-lg-4 col-xl-3" data-unsold-expire-delay="{{ ((auction.closes_at_montevideo.timestamp() - now_timestamp + 86400) * 1000)|round(0, 'ceil')|int }}">
-            {{ render_auction_card(auction, cover_photos.get(auction.id), favorite_auction_ids) }}
-          </div>
-        {% endfor %}
-      </div>
-    </section>
-  {% endif %}
-  {% if sold_auctions %}
-    <section class="sold-auctions-section mt-5" aria-labelledby="sold-auctions-title">
-      <div class="section-heading">
-        <div><span class="section-kicker">REMATES FINALIZADOS</span><h2 id="sold-auctions-title">Lotes subastados</h2></div>
-        <span class="auction-count">{{ sold_auctions|length }} lote{{ '' if sold_auctions|length == 1 else 's' }}</span>
-      </div>
-      <p class="text-secondary">Estos lotes ya se adjudicaron y se muestran como referencia.</p>
-      {% from "_auction_card.html" import render_auction_card with context %}
-      <div class="row g-3">
-        {% for auction in sold_auctions %}
-          <div class="col-sm-6 col-lg-4 col-xl-3">
-            {{ render_auction_card(auction, cover_photos.get(auction.id), favorite_auction_ids) }}
+            {{ render_auction_card(auction, cover_photos.get(auction.id), favorite_auction_ids, bid_counts.get(auction.id, 0)) }}
           </div>
         {% endfor %}
       </div>
