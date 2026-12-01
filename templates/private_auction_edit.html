@@ -18,6 +18,7 @@
         número de lote, precio, comisión, modalidad, cantidad y fechas no se pueden modificar.
       </div>
     {% endif %}
+    {% if auction.is_in_person %}<div class="alert alert-info">Subasta en local de Remate, sin ofertas online.</div>{% endif %}
     <form method="post" action="{{ url_for('private_area.edit_auction', auction_id=auction.id) }}" enctype="multipart/form-data" class="row g-3"{% if auction.bid_count %} onsubmit="return confirm('Este lote ya fue vendido, ¿está seguro que quiere volver a publicarlo?');"{% endif %}>
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <div class="col-md-8">
@@ -66,10 +67,10 @@
             {% endfor %}
           </select>
         </div>
-        <div class="col-md-3">
+        {% if not auction.is_in_person %}<div class="col-md-3">
           <label class="form-label" for="starting-price">Precio base (UYU)</label>
           <input class="form-control" id="starting-price" name="starting_price" type="number" min="0.01" max="9999999999.99" step="0.01" value="{{ auction.starting_price }}" required>
-        </div>
+        </div>{% endif %}
         <div class="col-md-3">
           <label class="form-label" for="commission">Comisión (%)</label>
           <input class="form-control" id="commission" name="commission_percent" type="number" min="0" max="100" step="0.01" value="{{ auction.commission_percent }}" required>
@@ -94,9 +95,14 @@
           <input class="form-control" id="starts-at" name="starts_at" type="datetime-local" value="{{ auction.starts_at_montevideo.strftime('%Y-%m-%dT%H:%M') }}" required>
         </div>
         <div class="col-md-6">
+          {% if auction.is_in_person %}
+          <label class="form-label" for="closes-at">Fecha y hora de finalización en el local (Uruguay)</label>
+          <input class="form-control" id="closes-at" name="closes_at" type="datetime-local" value="{{ auction.closes_at_montevideo.strftime('%Y-%m-%dT%H:%M') }}" required>
+          {% else %}
           <label class="form-label" for="closes-on">Fecha de cierre (Uruguay)</label>
           <input class="form-control" id="closes-on" name="closes_on" type="date" value="{{ auction.closes_at_montevideo.strftime('%Y-%m-%d') }}" required>
           <div class="form-text">El cierre será a las 22:00 h de Uruguay; la duración debe quedar entre 1 y 168 horas.</div>
+          {% endif %}
         </div>
       {% endif %}
       <div class="col-12">
@@ -142,7 +148,7 @@
       <hr class="my-4">
       <div class="mb-3">
         <h2 class="h4">Publicar este artículo en un nuevo remate</h2>
-        <p class="text-secondary mb-0">Se conservarán las pujas y pagos del remate anterior. La nueva publicación tendrá su propio precio, fecha, cuenta regresiva e historial. Las fotos actuales se copiarán.</p>
+        <p class="text-secondary mb-0">Se conservarán las pujas y pagos del remate anterior. La nueva publicación será online, con su propio precio, fecha, cuenta regresiva e historial. Las fotos actuales se copiarán.</p>
       </div>
       <form method="post" action="{{ url_for('private_area.edit_auction', auction_id=auction.id) }}" enctype="multipart/form-data" class="row g-3">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
@@ -165,7 +171,7 @@
         </div>
         <div class="col-md-3">
           <label class="form-label" for="relaunch-starting-price">Precio base (UYU)</label>
-          <input class="form-control" id="relaunch-starting-price" name="starting_price" type="number" min="0.01" max="9999999999.99" step="0.01" value="{{ auction.starting_price }}" required>
+          <input class="form-control" id="relaunch-starting-price" name="starting_price" type="number" min="0.01" max="9999999999.99" step="0.01" value="{{ auction.starting_price if auction.starting_price is not none else '' }}" required>
         </div>
         <div class="col-md-3">
           <label class="form-label" for="relaunch-commission">Comisión (%)</label>

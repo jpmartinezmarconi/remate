@@ -16,12 +16,13 @@
     <form method="post" action="{{ url_for('private_area.delete_group', group_id=group.id) if whole_group else url_for('private_area.delete_group_auctions', group_id=group.id) }}">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <input type="hidden" name="confirm_delete" value="1">
+      {% if return_to_sales %}<input type="hidden" name="return_to" value="sales">{% endif %}
       {% for auction in auctions %}
         <input type="hidden" name="confirmed_auction_ids" value="{{ auction.id }}">
         {% if not whole_group %}<input type="hidden" name="auction_ids" value="{{ auction.id }}">{% endif %}
       {% endfor %}
       <button class="btn btn-danger" type="submit">Sí, eliminar definitivamente</button>
-      <a class="btn btn-outline-primary" href="{{ url_for('private_area.dashboard') }}">Cancelar</a>
+      <a class="btn btn-outline-primary" href="{{ url_for('private_area.sales' if return_to_sales else 'private_area.dashboard') }}">Cancelar</a>
     </form>
   </section>
 </section>

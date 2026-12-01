@@ -62,6 +62,11 @@ def _closing_datetime(closes_on: str) -> datetime:
     return local_close.astimezone(timezone.utc).replace(tzinfo=None)
 
 
+def _local_datetime(value: str) -> datetime:
+    local = datetime.strptime(value, "%Y-%m-%dT%H:%M").replace(tzinfo=URUGUAY_TZ)
+    return local.astimezone(timezone.utc).replace(tzinfo=None)
+
+
 def private_area_required(view):
     @wraps(view)
     def wrapped(*args, **kwargs):
@@ -495,8 +500,12 @@ def create_auction():
     group_id = request.form.get("group_id", "").strip()
     sale_mode = request.form.get("sale_mode", "")
     start_mode = request.form.get("start_mode", "")
+    is_in_person = request.form.get("is_in_person") == "on"
     try:
-        starting_price = Decimal(request.form.get("starting_price", "").replace(",", "."))
+        starting_price = (
+            None if is_in_person
+            else Decimal(request.form.get("starting_price", "").replace(",", "."))
+        )
         commission_percent = Decimal(
             request.form.get("commission_percent", "0").replace(",", ".")
         )
@@ -518,7 +527,7 @@ def create_auction():
     if sale_mode not in {"lot", "units"}:
         flash("Seleccioná si se vende como lote o por unidades.", "danger")
         return redirect(url_for("private_area.dashboard"))
-    if (
+    if starting_price is not None and (
         not starting_price.is_finite()
         or starting_price <= 0
         or starting_price > MAX_PRICE
@@ -536,7 +545,17 @@ def create_auction():
         flash("La cantidad debe ser un número entero positivo válido.", "danger")
         return redirect(url_for("private_area.dashboard"))
     now = datetime.now(timezone.utc).replace(tzinfo=None)
-    if start_mode == "now":
+    if is_in_person:
+        try:
+            starts_at = _local_datetime(request.form.get("starts_at", ""))
+            closes_at = _local_datetime(request.form.get("closes_at", ""))
+        except ValueError:
+            flash("Ingresá fechas y horas válidas para el remate en el local.", "danger")
+            return redirect(url_for("private_area.dashboard"))
+        if starts_at <= now or closes_at <= starts_at:
+            flash("El inicio debe ser futuro y la finalización posterior al inicio.", "danger")
+            return redirect(url_for("private_area.dashboard"))
+    elif start_mode == "now":
         starts_at = now
     elif start_mode == "scheduled":
         try:
@@ -554,15 +573,16 @@ def create_auction():
         flash("Indicá si la subasta comienza ahora o en una fecha programada.", "danger")
         return redirect(url_for("private_area.dashboard"))
 
-    try:
-        closes_at = _closing_datetime(request.form.get("closes_on", ""))
-    except ValueError:
-        flash("Ingresá una fecha de cierre válida.", "danger")
-        return redirect(url_for("private_area.dashboard"))
-    duration = closes_at - starts_at
-    if duration < timedelta(hours=1) or duration > timedelta(hours=168):
-        flash("La duración debe estar entre 1 y 168 horas (máximo 7 días).", "danger")
-        return redirect(url_for("private_area.dashboard"))
+    if not is_in_person:
+        try:
+            closes_at = _closing_datetime(request.form.get("closes_on", ""))
+        except ValueError:
+            flash("Ingresá una fecha de cierre válida.", "danger")
+            return redirect(url_for("private_area.dashboard"))
+        duration = closes_at - starts_at
+        if duration < timedelta(hours=1) or duration > timedelta(hours=168):
+            flash("La duración debe estar entre 1 y 168 horas (máximo 7 días).", "danger")
+            return redirect(url_for("private_area.dashboard"))
 
     duplicate_lot = Auction.query.filter_by(
         group_id=group.id, lot_number=lot_number
@@ -582,7 +602,8 @@ def create_auction():
     if photos is None:
         return redirect(url_for("private_area.dashboard"))
 
-    starting_price = starting_price.quantize(Decimal("0.01"))
+    if starting_price is not None:
+        starting_price = starting_price.quantize(Decimal("0.01"))
     auction = Auction(
         title=title,
         description=description,
@@ -591,6 +612,7 @@ def create_auction():
         sales_group=group,
         starting_price=starting_price,
         current_price=starting_price,
+        is_in_person=is_in_person,
         commission_percent=commission_percent.quantize(Decimal("0.01")),
         quantity=quantity,
         sale_mode=sale_mode,
@@ -781,8 +803,9 @@ def edit_auction(auction_id: int):
         group_id = request.form.get("group_id", "").strip()
         sale_mode = request.form.get("sale_mode", "")
         try:
-            starting_price = Decimal(
-                request.form.get("starting_price", "").replace(",", ".")
+            starting_price = (
+                None if auction.is_in_person
+                else Decimal(request.form.get("starting_price", "").replace(",", "."))
             )
             commission_percent = Decimal(
                 request.form.get("commission_percent", "").replace(",", ".")
@@ -802,7 +825,7 @@ def edit_auction(auction_id: int):
         if sale_mode not in {"lot", "units"}:
             flash("Seleccioná si se vende como lote o por unidades.", "danger")
             return redirect(url_for("private_area.edit_auction", auction_id=auction.id))
-        if (
+        if starting_price is not None and (
             not starting_price.is_finite()
             or starting_price <= 0
             or starting_price > MAX_PRICE
@@ -843,12 +866,18 @@ def edit_auction(auction_id: int):
                     submitted_start, "%Y-%m-%dT%H:%M"
                 ).replace(tzinfo=URUGUAY_TZ)
                 starts_at = local_start.astimezone(timezone.utc).replace(tzinfo=None)
-            closes_at = _closing_datetime(submitted_close_date)
+            closes_at = (
+                _local_datetime(request.form.get("closes_at", ""))
+                if auction.is_in_person else _closing_datetime(submitted_close_date)
+            )
         except ValueError:
             flash("Ingresá una fecha de inicio y una fecha de cierre válidas.", "danger")
             return redirect(url_for("private_area.edit_auction", auction_id=auction.id))
         duration = closes_at.replace(tzinfo=None) - starts_at.replace(tzinfo=None)
-        if duration < timedelta(hours=1) or duration > timedelta(hours=168):
+        if auction.is_in_person and duration <= timedelta(0):
+            flash("La finalización debe ser posterior al inicio.", "danger")
+            return redirect(url_for("private_area.edit_auction", auction_id=auction.id))
+        if not auction.is_in_person and (duration < timedelta(hours=1) or duration > timedelta(hours=168)):
             flash("La duración debe estar entre 1 y 168 horas (máximo 7 días).", "danger")
             return redirect(url_for("private_area.edit_auction", auction_id=auction.id))
 
@@ -895,7 +924,9 @@ def edit_auction(auction_id: int):
         auction.lot_number = lot_number
         auction.group_id = group.id
         auction.group_name = group.name
-        auction.starting_price = starting_price.quantize(Decimal("0.01"))
+        auction.starting_price = (
+            starting_price.quantize(Decimal("0.01")) if starting_price is not None else None
+        )
         auction.current_price = auction.starting_price
         auction.commission_percent = commission_percent.quantize(Decimal("0.01"))
         auction.quantity = quantity
@@ -1050,14 +1081,14 @@ def delete_group_auctions(group_id: int):
     )
     if len(auctions) != len(auction_ids):
         flash("La selección contiene lotes que no pertenecen a este grupo.", "danger")
-        return redirect(url_for("private_area.dashboard"))
+        return redirect(url_for(return_endpoint))
     confirmation = _deletion_confirmation(auctions, group, whole_group=False)
     if confirmation is not None:
         return confirmation
     _delete_auctions(auctions)
     db.session.commit()
     flash(f"Se eliminaron {len(auctions)} lote(s) del grupo «{group.name}».", "success")
-    return redirect(url_for("private_area.dashboard"))
+    return redirect(url_for(return_endpoint))
 
 
 @private_area_bp.post("/lotes/<int:auction_id>/portada")

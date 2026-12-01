@@ -41,6 +41,14 @@ def _auction_summary(auction: Auction) -> str:
     details = [
         f"Lote {auction.display_lot_number}: {auction.title} ({status}).",
     ]
+    if auction.is_in_person:
+        details.append(
+            "Subasta exclusivamente en el local, sin ofertas online. "
+            f"Inicio: {auction.starts_at_montevideo.strftime('%d/%m/%Y a las %H:%M')}; "
+            f"finalización: {auction.closes_at_montevideo.strftime('%d/%m/%Y a las %H:%M')} "
+            "h, hora de Uruguay."
+        )
+        return " ".join(details)
     if auction.is_upcoming:
         details.append(
             "Comienza el "

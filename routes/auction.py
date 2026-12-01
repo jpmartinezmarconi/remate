@@ -205,6 +205,7 @@ def active_auctions():
         Auction.query.filter(
             Auction.closes_at <= now,
             Auction.closes_at > now - timedelta(hours=24),
+            Auction.is_in_person.is_(False),
             ~Auction.bids.any(),
         )
         .order_by(Auction.closes_at.desc(), Auction.id.desc())
@@ -383,6 +384,9 @@ def place_bid(auction_id: int):
     ).scalar_one_or_none()
     if auction is None:
         abort(404)
+    if auction.is_in_person:
+        flash("Este lote se subasta exclusivamente en el local, sin ofertas online.", "warning")
+        return redirect(url_for("auction.detail", auction_id=auction.id))
     if auction.closes_at.replace(tzinfo=None) <= utc_now_naive():
         flash("Esta subasta ya cerró y no acepta más ofertas.", "warning")
         return redirect(url_for("auction.detail", auction_id=auction.id))
@@ -435,6 +439,7 @@ def place_bid(auction_id: int):
     # The conditional update protects SQLite as well as databases with row locks.
     conditions = [
         Auction.id == auction.id,
+        Auction.is_in_person.is_(False),
         Auction.current_price == current_price,
         Auction.starts_at <= utc_now_naive(),
         Auction.closes_at > utc_now_naive(),

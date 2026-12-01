@@ -221,6 +221,7 @@ def send_due_auction_completion_notifications(
             AuctionCompletionNotification.auction_id == Auction.id,
         )
         .filter(
+            Auction.is_in_person.is_(False),
             Auction.starts_at <= now,
             Auction.closes_at <= now,
             or_(

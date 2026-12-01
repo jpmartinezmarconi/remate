@@ -12,6 +12,7 @@ from sqlalchemy.orm.attributes import set_committed_value
 from app import create_app
 from app.auction_reminders import (
     send_due_auction_closing_reminders,
+    send_due_auction_completion_notifications,
     send_due_auction_outbid_notifications,
     send_due_auction_reminders,
 )
@@ -262,6 +263,89 @@ class PrivateAreaTest(unittest.TestCase):
         self.assertEqual(response.status_code, 302)
         self.assertEqual(self.client.get("/area-privada/panel").status_code, 200)
 
+    def test_in_person_lot_creation_edit_publication_and_bid_rejection(self):
+        self.login()
+        local_now = datetime.now(ZoneInfo("America/Montevideo"))
+        start = (local_now + timedelta(days=1)).replace(second=0, microsecond=0)
+        end = start + timedelta(hours=2)
+        response = self.create_lot(
+            "LOCAL-01", is_in_person="on", starting_price="",
+            starts_at=start.strftime("%Y-%m-%dT%H:%M"),
+            closes_at=end.strftime("%Y-%m-%dT%H:%M"),
+        )
+        self.assertIn("se publicó correctamente", response.get_data(as_text=True))
+        with self.app.app_context():
+            auction = Auction.query.one()
+            auction_id = auction.id
+            group_id = auction.group_id
+            self.assertTrue(auction.is_in_person)
+            self.assertIsNone(auction.starting_price)
+            self.assertIsNone(auction.current_price)
+            self.assertEqual(auction.starts_at_montevideo, start)
+            self.assertEqual(auction.closes_at_montevideo, end)
+
+        page = self.client.get("/proximas-subastas").get_data(as_text=True)
+        self.assertIn("Sin ofertas online", page)
+        self.assertNotIn("PRECIO BASE / UNIDAD", page)
+        detail = self.client.get(f"/subasta/{auction_id}").get_data(as_text=True)
+        self.assertIn("exclusivamente en el local", detail)
+        self.assertNotIn("Precio inicial", detail)
+        help_response = self.client.post("/api/ayuda", json={"message": "LOCAL-01"})
+        self.assertIn("exclusivamente en el local", help_response.get_json()["reply"])
+
+        edited_end = end + timedelta(hours=1)
+        edit = self.client.post(
+            f"/area-privada/lotes/{auction_id}/editar",
+            data={
+                "csrf_token": self.csrf_token(), "title": "Artículo actualizado",
+                "description": "Descripción", "lot_number": "LOCAL-01",
+                "group_id": str(group_id), "sale_mode": "units", "quantity": "3",
+                "commission_percent": "20", "starts_at": start.strftime("%Y-%m-%dT%H:%M"),
+                "closes_at": edited_end.strftime("%Y-%m-%dT%H:%M"),
+            },
+            follow_redirects=True,
+        )
+        self.assertIn("se actualizó correctamente", edit.get_data(as_text=True))
+        with self.app.app_context():
+            auction = db.session.get(Auction, auction_id)
+            self.assertIsNone(auction.starting_price)
+            self.assertEqual(auction.closes_at_montevideo, edited_end)
+            auction.starts_at = datetime.now(timezone.utc) - timedelta(minutes=5)
+            auction.closes_at = datetime.now(timezone.utc) + timedelta(hours=1)
+            db.session.commit()
+        active = self.client.get("/subastas-activas").get_data(as_text=True)
+        self.assertIn("Artículo actualizado", active)
+        self.assertIn("Sin ofertas online", active)
+        self.assertNotIn(">⚒ <span>Ofertar</span>", active)
+        self.login_user()
+        bid = self.client.post(
+            f"/subasta/{auction_id}/ofertar",
+            data={"csrf_token": self.csrf_token(), "amount": "100"},
+            follow_redirects=True,
+        )
+        self.assertIn("sin ofertas online", bid.get_data(as_text=True))
+        self.assertNotIn("Hacer una oferta", bid.get_data(as_text=True))
+        with self.app.app_context():
+            self.assertEqual(Bid.query.count(), 0)
+            auction = db.session.get(Auction, auction_id)
+            auction.closes_at = datetime.now(timezone.utc) - timedelta(minutes=1)
+            db.session.commit()
+            self.assertEqual(send_due_auction_completion_notifications(), {"email": 0, "telegram": 0})
+        self.assertNotIn("Artículo actualizado", self.client.get("/subastas-activas").get_data(as_text=True))
+
+    def test_in_person_lot_rejects_invalid_dates(self):
+        self.login()
+        start = (datetime.now(ZoneInfo("America/Montevideo")) + timedelta(days=1)).strftime("%Y-%m-%dT%H:%M")
+        for starts_at, end in (("invalid", start), (start, ""), (start, start),
+                               ("2000-01-01T10:00", start)):
+            response = self.create_lot(
+                "INVALID-LOCAL", is_in_person="on", starting_price="",
+                starts_at=starts_at, closes_at=end, closes_on="2099-01-01",
+            )
+            self.assertNotIn("se publicó correctamente", response.get_data(as_text=True))
+        with self.app.app_context():
+            self.assertEqual(Auction.query.count(), 0)
+
     def test_private_customer_and_bid_history_show_client_details(self):
         self.login()
         self.create_lot("PRIVATE-PII-01")
@@ -376,6 +460,61 @@ class PrivateAreaTest(unittest.TestCase):
             session.pop("private_area_authenticated")
         self.assertEqual(self.client.post(path, data={"csrf_token": self.csrf_token(),
             "auction_ids": str(ids[0]), "action": "download"}).status_code, 302)
+
+    def test_sales_deletion_confirms_and_returns_to_sales(self):
+        self.login()
+        self.create_lot("SALE-UNPAID")
+        self.create_lot("SALE-PAID")
+        winner_id = self.login_user("sales-delete-winner")
+        group_id = self.created_groups["Colección"]
+        with self.app.app_context():
+            auctions = {auction.lot_number: auction for auction in Auction.query.all()}
+            unpaid, paid = auctions["SALE-UNPAID"], auctions["SALE-PAID"]
+            unpaid_id, paid_id = unpaid.id, paid.id
+            unpaid.closes_at = paid.closes_at = datetime.now(timezone.utc) - timedelta(minutes=5)
+            db.session.add_all([
+                Bid(amount=150, auction=unpaid, user_id=winner_id),
+                Bid(amount=200, auction=paid, user_id=winner_id),
+                AuctionPayment(auction=paid, user_id=winner_id, method="mi_dinero",
+                               amount=720, status="paid"),
+            ])
+            db.session.commit()
+
+        page = self.client.get("/area-privada/ventas").get_data(as_text=True)
+        for label in ("Avisos de puja superada", "Reintentar avisos pendientes",
+                      "Vista previa del correo", "Enviar correo de prueba"):
+            self.assertNotIn(label, page)
+        self.assertIn(f'action="/area-privada/grupos/{group_id}/lotes/eliminar"', page)
+        self.assertIn('aria-label="Eliminar lote SALE-UNPAID"', page)
+        self.assertIn('aria-label="Eliminar lote SALE-PAID"', page)
+        path = f"/area-privada/grupos/{group_id}/lotes/eliminar"
+        self.assertEqual(self.client.post(path, data={"auction_ids": unpaid_id,
+            "return_to": "sales"}).status_code, 400)
+
+        for auction_id, is_unpaid in ((unpaid_id, True), (paid_id, False)):
+            data = {"csrf_token": self.csrf_token(), "auction_ids": str(auction_id),
+                    "return_to": "sales"}
+            response = self.client.post(path, data=data)
+            self.assertEqual(response.status_code, 200)
+            confirmation = response.get_data(as_text=True)
+            self.assertEqual("Este lote aún no se ha pagado" in confirmation, is_unpaid)
+            self.assertIn('href="/area-privada/ventas">Cancelar</a>', confirmation)
+            self.assertIn('name="return_to" value="sales"', confirmation)
+            self.assertIn("incluidos pujas, pagos y avisos", confirmation)
+            with self.app.app_context():
+                self.assertIsNotNone(db.session.get(Auction, auction_id))
+            response = self.client.post(path, data={**data, "confirm_delete": "1",
+                "confirmed_auction_ids": str(auction_id)})
+            self.assertEqual(response.status_code, 302)
+            self.assertTrue(response.headers["Location"].endswith("/area-privada/ventas"))
+            with self.app.app_context():
+                self.assertIsNone(db.session.get(Auction, auction_id))
+                self.assertEqual(Bid.query.filter_by(auction_id=auction_id).count(), 0)
+                self.assertEqual(AuctionPayment.query.filter_by(auction_id=auction_id).count(), 0)
+
+        response = self.client.post(path, data={"csrf_token": self.csrf_token(),
+            "auction_ids": "invalid", "return_to": "https://example.test/"})
+        self.assertTrue(response.headers["Location"].endswith("/area-privada/panel"))
 
     def test_private_sales_list_closed_auctions_with_winning_bids(self):
         self.login()

@@ -10,7 +10,7 @@
     {% endif %}
     <span class="live-tag{% if auction.is_upcoming %} upcoming-tag{% elif not auction.is_active %} sold-tag{% endif %}">
       {% if auction.is_active %}<span aria-hidden="true"></span>{% endif %}
-      {% if auction.is_upcoming %}PRÓXIMAMENTE{% elif auction.is_active %}EN REMATE{% elif auction.bid_count %}SUBASTADO{% else %}FINALIZADO{% endif %}
+      {% if auction.is_in_person %}EN EL LOCAL{% elif auction.is_upcoming %}PRÓXIMAMENTE{% elif auction.is_active %}EN REMATE{% elif auction.bid_count %}SUBASTADO{% else %}FINALIZADO{% endif %}
     </span>
   </a>
   <div class="card-body d-flex flex-column">
@@ -26,6 +26,11 @@
       </form>
     {% endif %}
     <p class="auction-summary">{{ auction.description|striptags|truncate(105) }}</p>
+    {% if auction.is_in_person %}
+      <p class="auction-quantity">Subasta en local de Remate · Sin ofertas online</p>
+      <div class="auction-closing">Inicio {{ auction.starts_at_montevideo.strftime('%d/%m/%Y · %H:%M') }} h · Finaliza {{ auction.closes_at_montevideo.strftime('%d/%m/%Y · %H:%M') }} h (Uruguay)</div>
+      <a class="btn btn-auction w-100 mt-auto" href="{{ url_for('auction.detail', auction_id=auction.id) }}">Ver artículo</a>
+    {% else %}
     {% if auction.sale_mode == "units" %}
       <p class="auction-quantity">{{ auction.quantity }} unidades · puja por unidad</p>
     {% elif auction.quantity > 1 %}
@@ -52,6 +57,7 @@
     {% else %}
       <div class="auction-closing">{% if auction.bid_count %}Subastado{% else %}Finalizado sin ofertas{% endif %} el {{ auction.closes_at_montevideo.strftime('%d/%m/%Y · %H:%M') }} h</div>
       <a class="btn btn-outline-secondary w-100" href="{{ url_for('auction.detail', auction_id=auction.id) }}">Ver resultado</a>
+    {% endif %}
     {% endif %}
   </div>
 </article>

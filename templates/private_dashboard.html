@@ -35,6 +35,13 @@
     <p class="text-secondary">Las fotos se guardan en la base de datos. Podés agregar tantas como necesites; cada archivo admite hasta 8 MB.</p>
     <form method="post" action="{{ url_for('private_area.create_auction') }}" enctype="multipart/form-data" class="row g-3">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <div class="col-12">
+        <div class="form-check">
+          <input class="form-check-input" id="in-person" name="is_in_person" type="checkbox">
+          <label class="form-check-label" for="in-person">Subasta en local de Remate</label>
+          <div class="form-text">Solo presencial, sin precio ni ofertas online.</div>
+        </div>
+      </div>
       <div class="col-md-8">
         <label class="form-label" for="title">Artículo</label>
         <input class="form-control" id="title" name="title" maxlength="160" required>
@@ -51,7 +58,7 @@
         </select>
         {% if not groups %}<div class="form-text">Creá un grupo antes de publicar lotes.</div>{% endif %}
       </div>
-      <div class="col-md-3">
+      <div class="col-md-3" id="starting-price-field">
         <label class="form-label" for="starting-price">Precio base (UYU)</label>
         <input class="form-control" id="starting-price" name="starting_price" type="number" min="0.01" max="9999999999.99" step="0.01" required>
       </div>
@@ -70,7 +77,7 @@
           </div>
         </fieldset>
       </div>
-      <div class="col-12">
+      <div class="col-12" id="start-mode-field">
         <fieldset>
           <legend class="form-label fs-6">¿Cuándo comienza la subasta?</legend>
           <div class="btn-group" role="group" aria-label="Inicio de la subasta">
@@ -89,12 +96,16 @@
       <div class="col-md-4">
         <label class="form-label" for="quantity">Cantidad de unidades o piezas</label>
         <input class="form-control" id="quantity" name="quantity" type="number" min="1" step="1" value="1" required>
-        <div class="form-text">En modo unidades, la puja es por unidad y se adjudica toda la cantidad.</div>
+        <div class="form-text" id="online-quantity-help">En modo unidades, la puja es por unidad y se adjudica toda la cantidad.</div>
       </div>
-      <div class="col-md-4">
+      <div class="col-md-4" id="online-close-field">
         <label class="form-label" for="closes-on">Fecha de cierre (Uruguay)</label>
         <input class="form-control" id="closes-on" name="closes_on" type="date" value="{{ default_closes_on }}" required>
         <div class="form-text">La subasta finalizará a las 22:00 h de Uruguay; duración entre 1 y 168 horas.</div>
+      </div>
+      <div class="col-md-6" id="in-person-close-field" hidden>
+        <label class="form-label" for="closes-at">Fecha y hora de finalización en el local (Uruguay)</label>
+        <input class="form-control" id="closes-at" name="closes_at" type="datetime-local">
       </div>
       <div class="col-md-4">
         <label class="form-label" for="photos">Fotos del artículo</label>
@@ -142,7 +153,7 @@
                     <tr>
                       <td><input class="form-check-input" type="checkbox" name="auction_ids" value="{{ auction.id }}" form="bulk-delete-{{ group.id }}" aria-label="Seleccionar lote {{ auction.display_lot_number }}"></td>
                       <td><strong>{{ auction.display_lot_number }}</strong></td>
-                      <td><strong>{{ auction.title }}</strong><small class="d-block text-secondary">{{ auction.starting_price|uyu }}{% if auction.sale_mode == "units" %} por unidad{% endif %}</small></td>
+                      <td><strong>{{ auction.title }}</strong><small class="d-block text-secondary">{% if auction.is_in_person %}Subasta en local de Remate{% else %}{{ auction.starting_price|uyu }}{% if auction.sale_mode == "units" %} por unidad{% endif %}{% endif %}</small></td>
                       <td>{{ auction.commission_percent }}%</td>
                       <td>{% if auction.is_upcoming %}<span class="badge text-bg-warning">Próximamente</span>{% elif auction.is_active %}<span class="badge text-bg-success">Activa</span>{% else %}<span class="badge text-bg-secondary">Finalizada</span>{% endif %}</td>
                       <td>{{ auction.bid_count }}</td>
@@ -188,11 +199,27 @@
   const startScheduled = document.getElementById("start-scheduled");
   const scheduledStartField = document.getElementById("scheduled-start-field");
   const startsAt = document.getElementById("starts-at");
+  const inPerson = document.getElementById("in-person");
+  const startingPrice = document.getElementById("starting-price");
+  const closesOn = document.getElementById("closes-on");
+  const closesAt = document.getElementById("closes-at");
   const updateScheduledStart = () => {
-    const scheduled = startScheduled.checked;
+    const scheduled = inPerson.checked || startScheduled.checked;
     scheduledStartField.hidden = !scheduled;
     startsAt.required = scheduled;
+    document.getElementById("start-mode-field").hidden = inPerson.checked;
+    document.getElementById("online-quantity-help").hidden = inPerson.checked;
+    document.getElementById("starting-price-field").hidden = inPerson.checked;
+    startingPrice.required = !inPerson.checked;
+    startingPrice.disabled = inPerson.checked;
+    document.getElementById("online-close-field").hidden = inPerson.checked;
+    closesOn.required = !inPerson.checked;
+    closesOn.disabled = inPerson.checked;
+    document.getElementById("in-person-close-field").hidden = !inPerson.checked;
+    closesAt.required = inPerson.checked;
+    closesAt.disabled = !inPerson.checked;
   };
+  inPerson.addEventListener("change", updateScheduledStart);
   startNow.addEventListener("change", updateScheduledStart);
   startScheduled.addEventListener("change", updateScheduledStart);
   updateScheduledStart();

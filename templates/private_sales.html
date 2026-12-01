@@ -16,29 +16,6 @@
     <a class="btn btn-outline-primary" href="{{ url_for('private_area.registered_customers') }}">Clientes registrados</a>
   </nav>
   <section class="private-panel">
-    <div class="mb-4">
-      <h2 class="h4">Avisos de puja superada</h2>
-      <p class="text-secondary">Reintentá los avisos pendientes a sus destinatarios registrados.</p>
-      <form method="post" action="{{ url_for('private_area.retry_outbid_notifications') }}">
-        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-        <button class="btn btn-outline-primary" type="submit">Reintentar avisos pendientes</button>
-      </form>
-    </div>
-    <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
-      <div>
-        <h2 class="h4 mb-1">Vista previa del correo para quien gana</h2>
-        <p class="text-secondary mb-0">Envía una maqueta sin crear una venta real.</p>
-      </div>
-      <form method="post" action="{{ url_for('private_area.send_winner_test_email') }}">
-        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-        <label for="test-email-recipient" class="form-label">Correo destinatario</label>
-        <input id="test-email-recipient" name="recipient" type="email" class="form-control mb-2" value="inforemateonline@gmail.com" maxlength="254" required>
-        <label class="form-check mb-2"><input class="form-check-input" type="checkbox" name="direct_tls" value="1"> Probar conexión alternativa Gmail (TLS 465)</label>
-        <button class="btn btn-auction" type="submit">Enviar correo de prueba</button>
-      </form>
-    </div>
-  </section>
-  <section class="private-panel mt-4">
     <div class="d-flex justify-content-between align-items-center mb-3">
       <h2 class="h4 mb-0">Ventas realizadas</h2>
       <span class="auction-count">{{ sales|length }} venta{{ '' if sales|length == 1 else 's' }}</span>
@@ -57,7 +34,7 @@
           <thead><tr>
             <th><input class="form-check-input" id="select-all-sales" type="checkbox" aria-label="Seleccionar todas las ventas"></th>
             <th>Fecha de cierre</th><th>Lote</th><th>Oferta ganadora</th>
-            <th>Adjudicado a</th><th>Correo</th><th>Teléfono</th><th>Pago</th><th>Exportar</th>
+            <th>Adjudicado a</th><th>Correo</th><th>Teléfono</th><th>Pago</th><th>Exportar</th><th>Eliminar</th>
           </tr></thead>
           <tbody>
             {% for bid in sales %}
@@ -85,6 +62,14 @@
                     <input type="hidden" name="auction_ids" value="{{ bid.auction.id }}">
                     <button class="btn btn-sm btn-outline-primary" type="submit" name="action" value="print" aria-label="Imprimir lote {{ bid.auction.display_lot_number }}">Imprimir</button>
                     <button class="btn btn-sm btn-outline-primary" type="submit" name="action" value="download" aria-label="Descargar lote {{ bid.auction.display_lot_number }} en CSV">Descargar</button>
+                  </form>
+                </td>
+                <td>
+                  <form method="post" action="{{ url_for('private_area.delete_group_auctions', group_id=bid.auction.group_id) }}">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <input type="hidden" name="auction_ids" value="{{ bid.auction.id }}">
+                    <input type="hidden" name="return_to" value="sales">
+                    <button class="btn btn-sm btn-outline-danger" type="submit" aria-label="Eliminar lote {{ bid.auction.display_lot_number }}">Eliminar</button>
                   </form>
                 </td>
               </tr>

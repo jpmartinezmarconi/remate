@@ -4,7 +4,10 @@
   ).map((element) => Number(element.dataset.unsoldExpireDelay))
     .filter((delay) => Number.isFinite(delay) && delay > 0);
   if (expiryDelays.length) {
-    window.setTimeout(() => window.location.reload(), Math.min(...expiryDelays));
+    window.setTimeout(
+      () => window.location.reload(),
+      Math.min(...expiryDelays, 2147483647)
+    );
   }
 
   const timers = Array.from(
