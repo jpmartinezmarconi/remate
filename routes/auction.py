@@ -223,24 +223,12 @@ def active_auctions():
         .order_by(Auction.group_name.asc(), Auction.closes_at.asc())
         .all()
     )
-    unsold_auctions = (
-        Auction.query.filter(
-            Auction.closes_at <= now,
-            Auction.closes_at > now - timedelta(hours=24),
-            Auction.is_in_person.is_(False),
-            ~Auction.bids.any(),
-        )
-        .order_by(Auction.closes_at.desc(), Auction.id.desc())
-        .all()
-    )
-    listed_auctions = auctions + unsold_auctions
     return render_template(
         "active_auctions.html",
         auctions=auctions,
-        unsold_auctions=unsold_auctions,
         now_timestamp=now.replace(tzinfo=timezone.utc).timestamp(),
-        cover_photos=cover_photo_sources(listed_auctions),
-        bid_counts=bid_counts(listed_auctions),
+        cover_photos=cover_photo_sources(auctions),
+        bid_counts=bid_counts(auctions),
         favorite_auction_ids=_favorite_auction_ids(
             g.current_user.id if g.current_user else None
         ),
@@ -273,6 +261,8 @@ def upcoming_auctions():
 @auction_bp.get("/subasta/<int:auction_id>")
 def detail(auction_id: int):
     auction = db.get_or_404(Auction, auction_id)
+    if auction.closes_at.replace(tzinfo=None) <= utc_now_naive() and not auction.bids:
+        abort(404)
     photos = (
         db.session.query(AuctionImage.id, AuctionImage.cloud_url)
         .filter(AuctionImage.auction_id == auction.id)
