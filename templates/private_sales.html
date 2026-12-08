@@ -42,7 +42,7 @@
                 <td><input class="form-check-input sale-selection" type="checkbox" name="auction_ids" value="{{ bid.auction.id }}" form="export-sales" aria-label="Seleccionar lote {{ bid.auction.display_lot_number }}"></td>
                 <td>{{ bid.auction.closes_at.strftime("%d/%m/%Y %H:%M") }} UTC</td>
                 <td><a href="{{ url_for('auction.detail', auction_id=bid.auction.id) }}">Nº {{ bid.auction.display_lot_number }} · {{ bid.auction.title }}</a></td>
-                <td class="text-nowrap">{{ bid.amount|uyu }}{% if bid.auction.sale_mode == "units" %} / unidad{% endif %}</td>
+                <td class="text-nowrap">{{ bid.amount|money(bid.auction.currency) }}{% if bid.auction.sale_mode == "units" %} / unidad{% endif %}</td>
                 <td>{{ bid.bidder.full_name or bid.bidder.username }}</td>
                 <td><a href="mailto:{{ bid.bidder.email }}">{{ bid.bidder.email }}</a></td>
                 <td>{{ bid.bidder.phone or "—" }}</td>

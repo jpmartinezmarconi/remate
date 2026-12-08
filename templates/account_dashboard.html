@@ -58,8 +58,8 @@
               <tr>
                 <td>{{ auction.display_lot_number }}</td>
                 <td><a href="{{ url_for('auction.detail', auction_id=auction.id) }}">{{ auction.title }}</a></td>
-                <td>{{ auction.current_price|uyu }}{% if auction.sale_mode == "units" %} / unidad × {{ auction.quantity }}{% endif %}</td>
-                <td><strong>{{ payment_totals[auction.id]|uyu }}</strong></td>
+                <td>{{ auction.current_price|money(auction.currency) }}{% if auction.sale_mode == "units" %} / unidad × {{ auction.quantity }}{% endif %}</td>
+                <td><strong>{{ payment_totals[auction.id]|money(auction.currency) }}</strong></td>
                 <td>
                   {% if payment and payment.status == "paid" %}
                     <span class="badge text-bg-success">Pagado</span>
@@ -94,7 +94,7 @@
               <tr>
                 <td>{{ auction.display_lot_number }}</td>
                 <td><a href="{{ url_for('auction.detail', auction_id=auction.id) }}">{{ auction.title }}</a></td>
-                <td>{% set my_bid = auction.bids|selectattr('user_id', 'equalto', user.id)|sort(attribute='created_at', reverse=true)|first %}{{ my_bid.amount|uyu }}{% if auction.sale_mode == "units" %} / unidad{% endif %}</td>
+                <td>{% set my_bid = auction.bids|selectattr('user_id', 'equalto', user.id)|sort(attribute='created_at', reverse=true)|first %}{{ my_bid.amount|money(auction.currency) }}{% if auction.sale_mode == "units" %} / unidad{% endif %}</td>
                 <td>
                   {% if auction.is_upcoming %}<span class="badge text-bg-warning">Próximamente</span>
                   {% elif auction.is_active %}<span class="badge text-bg-success">Activa</span>

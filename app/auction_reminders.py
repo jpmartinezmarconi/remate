@@ -9,6 +9,7 @@ from flask import current_app, url_for
 from sqlalchemy import or_
 
 from app.database import db
+from .money import format_money
 from app.mail_message import transactional_message
 from models.auction import Auction
 from models.auction_closing_reminder import AuctionClosingReminder
@@ -323,7 +324,8 @@ def send_due_auction_completion_notifications(
                     )
                     payment_details = (
                         f"{payment.method.replace('_', ' ').title()} · "
-                        f"{payment.status.title()} · $U {payment.amount:,.2f}"
+                        f"{payment.status.title()} · "
+                        f"{format_money(payment.amount, auction.currency)}"
                     )
                 summary = (
                     "La subasta finalizó con un ganador. Revisá sus datos para "
@@ -334,7 +336,8 @@ def send_due_auction_completion_notifications(
                     f"{escape(winner.full_name or winner.username)}</p>"
                     f"<p><strong>Correo:</strong> {escape(winner.email)}</p>"
                     f"<p><strong>Teléfono:</strong> {escape(winner.phone or 'No informado')}</p>"
-                    f"<p><strong>Oferta ganadora:</strong> $U {winner_bid.amount:,.2f}</p>"
+                    f"<p><strong>Oferta ganadora:</strong> "
+                    f"{format_money(winner_bid.amount, auction.currency)}</p>"
                     f"<p><strong>Pago:</strong> {escape(payment_details)}</p>"
                 )
 
@@ -348,7 +351,8 @@ def send_due_auction_completion_notifications(
                     f"Ganador: {winner_bid.bidder.full_name or winner_bid.bidder.username}\n"
                     f"Correo: {winner_bid.bidder.email}\n"
                     f"Teléfono: {winner_bid.bidder.phone or 'No informado'}\n"
-                    f"Oferta ganadora: $U {winner_bid.amount:,.2f}\n"
+                    f"Oferta ganadora: "
+                    f"{format_money(winner_bid.amount, auction.currency)}\n"
                     f"{payment_summary}\n"
                     if winner_bid is not None
                     else ""
@@ -477,9 +481,10 @@ def send_due_auction_outbid_notifications(notification_id: int | None = None) ->
                 message.set_content(
                     f"Hola {user.username}:\n\n"
                     "Te escribimos porque participaste en esta subasta de Remate Martínez.\n\n"
-                    f"Tu oferta de $U {outbid_bid.amount:,.2f} para "
+                    f"Tu oferta de {format_money(outbid_bid.amount, auction.currency)} para "
                     f"{auction.title} (lote {auction.display_lot_number}) "
-                    f"fue superada por una oferta de $U {replacement_bid.amount:,.2f}.\n\n"
+                    f"fue superada por una oferta de "
+                    f"{format_money(replacement_bid.amount, auction.currency)}.\n\n"
                     f"Podés volver a ofertar desde acá: {_auction_url(base_url, auction.id)}\n\n"
                     "Remate Martínez"
                 )
@@ -520,8 +525,8 @@ def send_due_auction_outbid_notifications(notification_id: int | None = None) ->
                     send_telegram_notification(
                         f"Su puja ha sido superada para {auction.title} "
                         f"(lote {auction.display_lot_number}).\n"
-                        f"Tu oferta: $U {outbid_bid.amount:,.2f}. "
-                        f"Nueva oferta: $U {replacement_bid.amount:,.2f}.\n\n"
+                        f"Tu oferta: {format_money(outbid_bid.amount, auction.currency)}. "
+                        f"Nueva oferta: {format_money(replacement_bid.amount, auction.currency)}.\n\n"
                         f"Entrá al lote y volvé a pujar: {auction_url}",
                         chat_id=user.telegram_chat_id,
                     )

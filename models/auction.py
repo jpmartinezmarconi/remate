@@ -13,6 +13,9 @@ class Auction(db.Model):
     lot_number = db.Column(db.String(40), nullable=True)
     starting_price = db.Column(db.Numeric(12, 2), nullable=True)
     current_price = db.Column(db.Numeric(12, 2), nullable=True)
+    currency = db.Column(
+        db.String(3), nullable=False, default="UYU", server_default="UYU"
+    )
     is_in_person = db.Column(db.Boolean, nullable=False, default=False, server_default=db.false())
     commission_percent = db.Column(db.Numeric(5, 2), nullable=False, default=20)
     quantity = db.Column(db.Integer, nullable=False, default=1)

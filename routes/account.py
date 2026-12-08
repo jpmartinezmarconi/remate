@@ -17,6 +17,7 @@ from flask import (
 )
 
 from app.database import db
+from app.money import format_money
 from app.email_notifications import send_business_notification
 from models.auction import Auction
 from models.auction_payment import AuctionPayment
@@ -281,7 +282,7 @@ def pay_for_auction(auction_id: int):
                     f"Comprador: {g.current_user.full_name or g.current_user.username}\n"
                     f"Correo: {g.current_user.email}\n"
                     f"Método de pago: {PAYMENT_METHODS[method]}\n"
-                    f"Total: $U {total:,.2f}\n",
+                    f"Total: {format_money(total, auction.currency)}\n",
                 )
             except (OSError, RuntimeError, smtplib.SMTPException, ValueError):
                 current_app.logger.exception(

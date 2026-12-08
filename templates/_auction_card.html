@@ -37,9 +37,9 @@
       <p class="auction-quantity">Lote completo · {{ auction.quantity }} piezas</p>
     {% endif %}
     <div class="auction-prices mt-auto">
-      <div><small>{% if auction.sale_mode == "units" %}PRECIO BASE / UNIDAD{% else %}PRECIO DE SALIDA{% endif %}</small><span>{{ auction.starting_price|uyu }}</span></div>
+      <div><small>{% if auction.sale_mode == "units" %}PRECIO BASE / UNIDAD{% else %}PRECIO DE SALIDA{% endif %}</small><span>{{ auction.starting_price|money(auction.currency) }}</span></div>
       {% if bid_count %}
-        <div><small>{% if auction.sale_mode == "units" %}OFERTA ACTUAL / UNIDAD{% else %}OFERTA ACTUAL{% endif %}</small><strong>{{ auction.current_price|uyu }}</strong></div>
+        <div><small>{% if auction.sale_mode == "units" %}OFERTA ACTUAL / UNIDAD{% else %}OFERTA ACTUAL{% endif %}</small><strong>{{ auction.current_price|money(auction.currency) }}</strong></div>
       {% else %}
         <div><small>OFERTAS</small><strong>Sin ofertas</strong></div>
       {% endif %}

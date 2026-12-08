@@ -10,9 +10,9 @@
     {% set hammer_total = auction.current_price * (auction.quantity if auction.sale_mode == 'units' else 1) %}
     {% set commission_total = (hammer_total * auction.commission_percent / 100)|round(2) %}
     <dl class="payment-breakdown">
-      <div><dt>Importe de la oferta{% if auction.sale_mode == "units" %} × {{ auction.quantity }} unidades{% endif %}</dt><dd>{{ hammer_total|uyu }}</dd></div>
-      <div><dt>Comisión ({{ auction.commission_percent }}%)</dt><dd>{{ commission_total|uyu }}</dd></div>
-      <div class="payment-total"><dt>Total pendiente</dt><dd>{{ total|uyu }}</dd></div>
+      <div><dt>Importe de la oferta{% if auction.sale_mode == "units" %} × {{ auction.quantity }} unidades{% endif %}</dt><dd>{{ hammer_total|money(auction.currency) }}</dd></div>
+      <div><dt>Comisión ({{ auction.commission_percent }}%)</dt><dd>{{ commission_total|money(auction.currency) }}</dd></div>
+      <div class="payment-total"><dt>Total pendiente</dt><dd>{{ total|money(auction.currency) }}</dd></div>
     </dl>
 
     {% if payment and payment.status == "pending" %}
@@ -33,7 +33,7 @@
           </label>
         {% endfor %}
       </fieldset>
-      <div class="alert alert-secondary mt-3"><strong>Importe total a pagar:</strong> {{ total|uyu }}. Guardá el importe y los datos de cuenta antes de continuar: no se enviarán automáticamente al banco. La transferencia queda pendiente hasta que Remate Martínez confirme su recepción.</div>
+      <div class="alert alert-secondary mt-3"><strong>Importe total a pagar:</strong> {{ total|money(auction.currency) }}. Guardá el importe y los datos de cuenta antes de continuar: no se enviarán automáticamente al banco. La transferencia queda pendiente hasta que Remate Martínez confirme su recepción.</div>
       <button class="btn btn-auction btn-lg w-100 mt-3" type="submit">Continuar al sitio de pago</button>
     </form>
   </div>

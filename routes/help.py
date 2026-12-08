@@ -4,6 +4,7 @@ import unicodedata
 from flask import current_app, url_for
 
 from app.database import db
+from app.money import format_money
 from models.auction import Auction
 from .auction import utc_now_naive
 
@@ -65,7 +66,9 @@ def _auction_summary(auction: Auction) -> str:
         if auction.current_price > auction.starting_price
         else "Precio base"
     )
-    details.append(f"{price_label}: $U {auction.current_price:,.2f}.")
+    details.append(
+        f"{price_label}: {format_money(auction.current_price, auction.currency)}."
+    )
     if auction.sale_mode == "units":
         details.append(f"Oferta por unidad; cantidad: {auction.quantity}.")
     else:

@@ -39,7 +39,7 @@
           <input class="form-control" id="auction-group" value="{{ auction.group_name }}" disabled>
         </div>
         <div class="col-md-3">
-          <label class="form-label" for="starting-price">Precio base (UYU)</label>
+          <label class="form-label" for="starting-price">Precio base ({{ auction.currency }})</label>
           <input class="form-control" id="starting-price" value="{{ auction.starting_price }}" disabled>
         </div>
         <div class="col-md-3">
@@ -68,8 +68,15 @@
           </select>
         </div>
         {% if not auction.is_in_person %}<div class="col-md-3">
-          <label class="form-label" for="starting-price">Precio base (UYU)</label>
+          <label class="form-label" for="starting-price">Precio base</label>
           <input class="form-control" id="starting-price" name="starting_price" type="number" min="0.01" max="9999999999.99" step="0.01" value="{{ auction.starting_price }}" required>
+        </div>
+        <div class="col-md-3">
+          <label class="form-label" for="currency">Moneda</label>
+          <select class="form-select" id="currency" name="currency" required>
+            <option value="UYU" {% if auction.currency == "UYU" %}selected{% endif %}>Pesos uruguayos (UYU)</option>
+            <option value="USD" {% if auction.currency == "USD" %}selected{% endif %}>Dólares (USD)</option>
+          </select>
         </div>{% endif %}
         <div class="col-md-3">
           <label class="form-label" for="commission">Comisión (%)</label>
@@ -170,8 +177,15 @@
           </select>
         </div>
         <div class="col-md-3">
-          <label class="form-label" for="relaunch-starting-price">Precio base (UYU)</label>
+          <label class="form-label" for="relaunch-starting-price">Precio base</label>
           <input class="form-control" id="relaunch-starting-price" name="starting_price" type="number" min="0.01" max="9999999999.99" step="0.01" value="{{ auction.starting_price if auction.starting_price is not none else '' }}" required>
+        </div>
+        <div class="col-md-3">
+          <label class="form-label" for="relaunch-currency">Moneda</label>
+          <select class="form-select" id="relaunch-currency" name="currency" required>
+            <option value="UYU" {% if auction.currency == "UYU" %}selected{% endif %}>Pesos uruguayos (UYU)</option>
+            <option value="USD" {% if auction.currency == "USD" %}selected{% endif %}>Dólares (USD)</option>
+          </select>
         </div>
         <div class="col-md-3">
           <label class="form-label" for="relaunch-commission">Comisión (%)</label>

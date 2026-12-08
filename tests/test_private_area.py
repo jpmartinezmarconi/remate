@@ -168,6 +168,10 @@ class PrivateAreaTest(unittest.TestCase):
         self.assertIn("Más de $U 500 y hasta $U 2.000: de $U 100 en $U 100", page)
         self.assertIn("Más de $U 2.000 y hasta $U 10.000: de $U 500 en $U 500", page)
         self.assertIn("Más de $U 10.000: de $U 1.000 en $U 1.000", page)
+        self.assertIn(
+            "cada nueva puja aumenta exactamente US$ 50, cualquiera que sea el precio",
+            page,
+        )
         self.assertIn("Av. 8 de Octubre 4336/4328", page)
         labels = (
             "Inicio",
@@ -473,9 +477,10 @@ class PrivateAreaTest(unittest.TestCase):
         self.assertEqual(len(rows), 2)
         rows_by_lot = {row["Lote"]: row for row in rows}
         self.assertEqual(rows_by_lot["PRINT-ONE"]["Artículo"], "'=1+1")
-        self.assertEqual(rows_by_lot["PRINT-ONE"]["Oferta ganadora (UYU)"], "150.00")
-        self.assertEqual(rows_by_lot["PRINT-ONE"]["Total con comisión (UYU)"], "540.00")
-        self.assertEqual(rows_by_lot["PRINT-TWO"]["Total con comisión (UYU)"], "240.00")
+        self.assertEqual(rows_by_lot["PRINT-ONE"]["Oferta ganadora"], "150.00")
+        self.assertEqual(rows_by_lot["PRINT-ONE"]["Moneda"], "UYU")
+        self.assertEqual(rows_by_lot["PRINT-ONE"]["Total con comisión"], "540.00")
+        self.assertEqual(rows_by_lot["PRINT-TWO"]["Total con comisión"], "240.00")
         self.assertEqual(rows_by_lot["PRINT-TWO"]["Pago"], "Pagado")
         self.assertEqual(rows_by_lot["PRINT-ONE"]["Pago"], "Pendiente")
         single = self.client.post(path, data={"csrf_token": self.csrf_token(),
@@ -887,10 +892,39 @@ class PrivateAreaTest(unittest.TestCase):
         dashboard = self.client.get("/area-privada/panel").get_data(as_text=True)
         self.assertIn('id="commission" name="commission_percent"', dashboard)
         self.assertIn('value="20" required', dashboard)
+        self.assertIn('value="UYU" selected', dashboard)
+        self.assertIn("Dólares (USD)", dashboard)
         self.create_lot("COM-20")
         with self.app.app_context():
             auction = Auction.query.one()
             self.assertEqual(auction.commission_percent, Decimal("20.00"))
+            self.assertEqual(auction.currency, "UYU")
+
+    def test_rejects_unsupported_currency_for_new_lots(self):
+        self.login()
+        response = self.create_lot("BAD-CURRENCY", currency="EUR")
+        self.assertIn(
+            "Seleccioná pesos uruguayos o dólares",
+            response.get_data(as_text=True),
+        )
+        with self.app.app_context():
+            self.assertEqual(Auction.query.count(), 0)
+
+    def test_creates_usd_lot_and_displays_its_currency(self):
+        self.login()
+        response = self.create_lot("USD-01", currency="USD")
+        self.assertIn("US$ 100.00", response.get_data(as_text=True))
+        with self.app.app_context():
+            auction = Auction.query.one()
+            auction_id = auction.id
+            self.assertEqual(auction.currency, "USD")
+
+        self.login_user()
+        detail = self.client.get(f"/subasta/{auction_id}").get_data(as_text=True)
+        self.assertIn("US$ 100.00", detail)
+        self.assertIn("Aceptar precio base US$ 100.00", detail)
+        self.assertIn("cada nueva puja aumenta US$ 50", detail)
+        self.assertNotIn('name="amount"', detail)
 
     def test_edits_an_existing_lot_and_saves_its_fields_and_photos(self):
         self.login()
@@ -927,6 +961,7 @@ class PrivateAreaTest(unittest.TestCase):
                 "lot_number": "EDIT-02",
                 "group_id": str(group_id),
                 "starting_price": "125.50",
+                "currency": "USD",
                 "commission_percent": "15",
                 "quantity": "4",
                 "sale_mode": "lot",
@@ -947,6 +982,7 @@ class PrivateAreaTest(unittest.TestCase):
             self.assertEqual(auction.lot_number, "EDIT-02")
             self.assertEqual(auction.starting_price, Decimal("125.50"))
             self.assertEqual(auction.current_price, Decimal("125.50"))
+            self.assertEqual(auction.currency, "USD")
             self.assertEqual(auction.commission_percent, Decimal("15.00"))
             self.assertEqual(auction.quantity, 4)
             self.assertEqual(auction.sale_mode, "lot")
@@ -2264,6 +2300,53 @@ class PrivateAreaTest(unittest.TestCase):
         self.assertEqual(minimum_bid_increment(Decimal("2000.01")), Decimal("500"))
         self.assertEqual(minimum_bid_increment(Decimal("10000")), Decimal("500"))
         self.assertEqual(minimum_bid_increment(Decimal("10000.01")), Decimal("1000"))
+
+    def test_usd_bid_increment_is_always_fifty(self):
+        for current_price in (
+            Decimal("10"),
+            Decimal("500"),
+            Decimal("5000"),
+            Decimal("100000"),
+        ):
+            with self.subTest(current_price=current_price):
+                self.assertEqual(
+                    minimum_bid_increment(current_price, "USD"),
+                    Decimal("50"),
+                )
+
+    def test_second_usd_bid_uses_fixed_fifty_dollar_increment(self):
+        self.login()
+        self.create_lot(
+            "USD-STEP",
+            currency="USD",
+            starting_price="1000",
+            sale_mode="lot",
+            quantity="1",
+        )
+        with self.app.app_context():
+            auction_id = Auction.query.one().id
+        self.login_user("usd-first")
+        self.client.post(
+            f"/subasta/{auction_id}/ofertar",
+            data={"csrf_token": self.csrf_token()},
+        )
+        with self.app.app_context():
+            auction = db.session.get(Auction, auction_id)
+            first_bid = Bid.query.one()
+            self.assertEqual(auction.current_price, Decimal("1000.00"))
+            self.assertEqual(first_bid.amount, Decimal("1000.00"))
+            first_bid_id = first_bid.id
+        self.login_user("usd-second")
+        self.client.post(
+            f"/subasta/{auction_id}/ofertar",
+            data={
+                "csrf_token": self.csrf_token(),
+                "expected_bid_id": str(first_bid_id),
+            },
+        )
+        with self.app.app_context():
+            auction = db.session.get(Auction, auction_id)
+            self.assertEqual(auction.current_price, Decimal("1050.00"))
 
     def test_registered_user_can_toggle_favorites_and_see_them_on_home(self):
         self.login()

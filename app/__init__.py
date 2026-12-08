@@ -8,6 +8,7 @@ from flask_migrate import Migrate
 
 from config import Config
 from .database import db
+from .money import format_money
 
 migrate = Migrate()
 
@@ -76,7 +77,11 @@ def create_app(config_class=Config):
 
     @app.template_filter("uyu")
     def format_uyu(value):
-        return f"$U {value:,.2f}"
+        return format_money(value)
+
+    @app.template_filter("money")
+    def format_currency(value, currency):
+        return format_money(value, currency)
 
     @app.context_processor
     def inject_bid_helpers():

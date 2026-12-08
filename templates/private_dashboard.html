@@ -59,8 +59,15 @@
         {% if not groups %}<div class="form-text">Creá un grupo antes de publicar lotes.</div>{% endif %}
       </div>
       <div class="col-md-3" id="starting-price-field">
-        <label class="form-label" for="starting-price">Precio base (UYU)</label>
+        <label class="form-label" for="starting-price">Precio base</label>
         <input class="form-control" id="starting-price" name="starting_price" type="number" min="0.01" max="9999999999.99" step="0.01" required>
+      </div>
+      <div class="col-md-3" id="currency-field">
+        <label class="form-label" for="currency">Moneda</label>
+        <select class="form-select" id="currency" name="currency" required>
+          <option value="UYU" selected>Pesos uruguayos (UYU)</option>
+          <option value="USD">Dólares (USD)</option>
+        </select>
       </div>
       <div class="col-md-3">
         <label class="form-label" for="commission">Comisión (%)</label>
@@ -153,7 +160,7 @@
                     <tr>
                       <td><input class="form-check-input" type="checkbox" name="auction_ids" value="{{ auction.id }}" form="bulk-delete-{{ group.id }}" aria-label="Seleccionar lote {{ auction.display_lot_number }}"></td>
                       <td><strong>{{ auction.display_lot_number }}</strong></td>
-                      <td><strong>{{ auction.title }}</strong><small class="d-block text-secondary">{% if auction.is_in_person %}Subasta en local de Remate{% else %}{{ auction.starting_price|uyu }}{% if auction.sale_mode == "units" %} por unidad{% endif %}{% endif %}</small></td>
+                      <td><strong>{{ auction.title }}</strong><small class="d-block text-secondary">{% if auction.is_in_person %}Subasta en local de Remate{% else %}{{ auction.starting_price|money(auction.currency) }}{% if auction.sale_mode == "units" %} por unidad{% endif %}{% endif %}</small></td>
                       <td>{{ auction.commission_percent }}%</td>
                       <td>{% if auction.is_upcoming %}<span class="badge text-bg-warning">Próximamente</span>{% elif auction.is_active %}<span class="badge text-bg-success">Activa</span>{% else %}<span class="badge text-bg-secondary">Finalizada</span>{% endif %}</td>
                       <td>{{ auction.bid_count }}</td>
@@ -201,6 +208,7 @@
   const startsAt = document.getElementById("starts-at");
   const inPerson = document.getElementById("in-person");
   const startingPrice = document.getElementById("starting-price");
+  const currency = document.getElementById("currency");
   const closesOn = document.getElementById("closes-on");
   const closesAt = document.getElementById("closes-at");
   const updateScheduledStart = () => {
@@ -210,8 +218,11 @@
     document.getElementById("start-mode-field").hidden = inPerson.checked;
     document.getElementById("online-quantity-help").hidden = inPerson.checked;
     document.getElementById("starting-price-field").hidden = inPerson.checked;
+    document.getElementById("currency-field").hidden = inPerson.checked;
     startingPrice.required = !inPerson.checked;
     startingPrice.disabled = inPerson.checked;
+    currency.required = !inPerson.checked;
+    currency.disabled = inPerson.checked;
     document.getElementById("online-close-field").hidden = inPerson.checked;
     closesOn.required = !inPerson.checked;
     closesOn.disabled = inPerson.checked;

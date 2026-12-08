@@ -44,9 +44,9 @@
         <div><dt>Correo</dt><dd>{{ bid.bidder.email }}</dd></div>
         <div><dt>Teléfono</dt><dd>{{ bid.bidder.phone or '—' }}</dd></div>
         <div><dt>Modalidad y cantidad</dt><dd>{{ 'Por unidades' if auction.sale_mode == 'units' else 'Lote completo' }} · {{ auction.quantity }} pieza{{ '' if auction.quantity == 1 else 's' }}</dd></div>
-        <div><dt>Oferta ganadora{% if auction.sale_mode == 'units' %} por unidad{% endif %}</dt><dd>{{ bid.amount|uyu }}</dd></div>
+        <div><dt>Oferta ganadora{% if auction.sale_mode == 'units' %} por unidad{% endif %}</dt><dd>{{ bid.amount|money(auction.currency) }}</dd></div>
         <div><dt>Comisión</dt><dd>{{ auction.commission_percent }}%</dd></div>
-        <div><dt>Total con comisión</dt><dd>{{ totals[auction.id]|uyu }}</dd></div>
+        <div><dt>Total con comisión</dt><dd>{{ totals[auction.id]|money(auction.currency) }}</dd></div>
         <div><dt>Pago</dt><dd>{{ 'Pagado' if payment and payment.status == 'paid' else 'Pendiente' }}</dd></div>
       </dl>
     </article>

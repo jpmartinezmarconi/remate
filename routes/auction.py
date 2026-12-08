@@ -18,6 +18,7 @@ from sqlalchemy import func, or_
 from urllib.parse import urlsplit
 
 from app.database import db
+from app.money import format_money
 from app.auction_reminders import send_due_auction_outbid_notifications
 from app.email_notifications import send_business_notification
 from models.auction import Auction
@@ -80,7 +81,9 @@ def bid_counts(auctions: list[Auction]) -> dict[int, int]:
     return {auction_id: count for auction_id, count in rows}
 
 
-def minimum_bid_increment(current_price: Decimal) -> Decimal:
+def minimum_bid_increment(current_price: Decimal, currency: str = "UYU") -> Decimal:
+    if currency == "USD":
+        return Decimal("50")
     if current_price <= Decimal("500"):
         return Decimal("50")
     if current_price <= Decimal("2000"):
@@ -441,21 +444,24 @@ def place_bid(auction_id: int):
 
     current_price = Decimal(auction.current_price)
     if previous_leading_bid is None:
-        try:
-            amount = Decimal(request.form.get("amount", "").replace(",", "."))
-            if not amount.is_finite():
-                raise InvalidOperation
-            amount = amount.quantize(Decimal("0.01"))
-        except (InvalidOperation, ValueError):
-            flash("Ingresá un monto válido.", "danger")
-            return redirect(url_for("auction.detail", auction_id=auction.id))
-        if amount < Decimal(auction.starting_price):
-            flash(
-                f"La primera oferta no puede ser menor que el precio base "
-                f"de $U {auction.starting_price:,.2f}.",
-                "danger",
-            )
-            return redirect(url_for("auction.detail", auction_id=auction.id))
+        if auction.currency == "USD":
+            amount = Decimal(auction.starting_price).quantize(Decimal("0.01"))
+        else:
+            try:
+                amount = Decimal(request.form.get("amount", "").replace(",", "."))
+                if not amount.is_finite():
+                    raise InvalidOperation
+                amount = amount.quantize(Decimal("0.01"))
+            except (InvalidOperation, ValueError):
+                flash("Ingresá un monto válido.", "danger")
+                return redirect(url_for("auction.detail", auction_id=auction.id))
+            if amount < Decimal(auction.starting_price):
+                flash(
+                    f"La primera oferta no puede ser menor que el precio base "
+                    f"de {format_money(auction.starting_price, auction.currency)}.",
+                    "danger",
+                )
+                return redirect(url_for("auction.detail", auction_id=auction.id))
     else:
         if request.form.get("expected_bid_id") != str(previous_leading_bid.id):
             flash(
@@ -463,7 +469,7 @@ def place_bid(auction_id: int):
                 "warning",
             )
             return redirect(url_for("auction.detail", auction_id=auction.id))
-        amount = current_price + minimum_bid_increment(current_price)
+        amount = current_price + minimum_bid_increment(current_price, auction.currency)
 
     if amount > Decimal("9999999999.99"):
         flash("La oferta supera el importe máximo permitido.", "danger")
@@ -519,7 +525,7 @@ def place_bid(auction_id: int):
             f"Lote: {auction.display_lot_number} · {auction.title}\n"
             f"Participante: {g.current_user.full_name or g.current_user.username}\n"
             f"Correo: {g.current_user.email}\n"
-            f"Oferta: $U {amount:,.2f}\n",
+            f"Oferta: {format_money(amount, auction.currency)}\n",
         )
     except (OSError, RuntimeError, smtplib.SMTPException, ValueError):
         current_app.logger.exception(

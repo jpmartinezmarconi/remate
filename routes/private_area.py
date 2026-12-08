@@ -31,6 +31,7 @@ from cloudinary.exceptions import Error as CloudinaryError
 
 from app.auction_reminders import _mail_configuration, send_due_auction_outbid_notifications
 from app.database import db
+from app.money import CURRENCY_SYMBOLS
 from app.mail_message import transactional_message
 from app.photo_storage import discard_uploaded_photos, upload_photo
 from models.auction import Auction
@@ -333,8 +334,8 @@ def export_sales():
         output = StringIO(newline="")
         writer = csv.writer(output, delimiter=";")
         writer.writerow(["Cierre (Uruguay)", "Grupo", "Lote", "Artículo", "Modalidad",
-                         "Cantidad", "Oferta ganadora (UYU)", "Comisión (%)",
-                         "Total con comisión (UYU)", "Adjudicado a", "Correo", "Teléfono", "Pago"])
+                         "Cantidad", "Oferta ganadora", "Moneda", "Comisión (%)",
+                         "Total con comisión", "Adjudicado a", "Correo", "Teléfono", "Pago"])
         for bid in sales:
             auction = bid.auction
             payment = payments.get(auction.id)
@@ -342,7 +343,8 @@ def export_sales():
                 auction.closes_at_montevideo.strftime("%d/%m/%Y %H:%M"),
                 _csv_text(auction.group_name), _csv_text(auction.display_lot_number),
                 _csv_text(auction.title), "Por unidades" if auction.sale_mode == "units" else "Lote completo",
-                auction.quantity, bid.amount, auction.commission_percent, totals[auction.id],
+                auction.quantity, bid.amount, auction.currency,
+                auction.commission_percent, totals[auction.id],
                 _csv_text(bid.bidder.full_name or bid.bidder.username),
                 _csv_text(bid.bidder.email), _csv_text(bid.bidder.phone),
                 "Pagado" if payment and payment.status == "paid" else "Pendiente",
@@ -522,6 +524,7 @@ def create_auction():
     sale_mode = request.form.get("sale_mode", "")
     start_mode = request.form.get("start_mode", "")
     is_in_person = request.form.get("is_in_person") == "on"
+    currency = request.form.get("currency", "UYU")
     try:
         starting_price = (
             None if is_in_person
@@ -548,12 +551,19 @@ def create_auction():
     if sale_mode not in {"lot", "units"}:
         flash("Seleccioná si se vende como lote o por unidades.", "danger")
         return redirect(url_for("private_area.dashboard"))
+    if currency not in CURRENCY_SYMBOLS:
+        flash("Seleccioná pesos uruguayos o dólares para el precio del lote.", "danger")
+        return redirect(url_for("private_area.dashboard"))
     if starting_price is not None and (
         not starting_price.is_finite()
         or starting_price <= 0
         or starting_price > MAX_PRICE
     ):
-        flash("El precio base debe ser mayor que cero y no superar $U 9.999.999.999,99.", "danger")
+        flash(
+            "El precio base debe ser mayor que cero y no superar "
+            "9.999.999.999,99 en la moneda seleccionada.",
+            "danger",
+        )
         return redirect(url_for("private_area.dashboard"))
     if (
         not commission_percent.is_finite()
@@ -633,6 +643,7 @@ def create_auction():
         sales_group=group,
         starting_price=starting_price,
         current_price=starting_price,
+        currency=currency,
         is_in_person=is_in_person,
         commission_percent=commission_percent.quantize(Decimal("0.01")),
         quantity=quantity,
@@ -691,6 +702,7 @@ def edit_auction(auction_id: int):
         group_id = request.form.get("group_id", "").strip()
         sale_mode = request.form.get("sale_mode", "")
         start_mode = request.form.get("start_mode", "")
+        currency = request.form.get("currency", "UYU")
         try:
             starting_price = Decimal(
                 request.form.get("starting_price", "").replace(",", ".")
@@ -716,12 +728,19 @@ def edit_auction(auction_id: int):
         if sale_mode not in {"lot", "units"}:
             flash("Seleccioná si se vende como lote o por unidades.", "danger")
             return redirect(url_for("private_area.edit_auction", auction_id=auction.id))
+        if currency not in CURRENCY_SYMBOLS:
+            flash("Seleccioná pesos uruguayos o dólares para el precio del lote.", "danger")
+            return redirect(url_for("private_area.edit_auction", auction_id=auction.id))
         if (
             not starting_price.is_finite()
             or starting_price <= 0
             or starting_price > MAX_PRICE
         ):
-            flash("El precio base debe ser mayor que cero y no superar $U 9.999.999.999,99.", "danger")
+            flash(
+                "El precio base debe ser mayor que cero y no superar "
+                "9.999.999.999,99 en la moneda seleccionada.",
+                "danger",
+            )
             return redirect(url_for("private_area.edit_auction", auction_id=auction.id))
         if (
             not commission_percent.is_finite()
@@ -794,6 +813,7 @@ def edit_auction(auction_id: int):
             sales_group=group,
             starting_price=starting_price.quantize(Decimal("0.01")),
             current_price=starting_price.quantize(Decimal("0.01")),
+            currency=currency,
             commission_percent=commission_percent.quantize(Decimal("0.01")),
             quantity=quantity,
             sale_mode=sale_mode,
@@ -821,12 +841,14 @@ def edit_auction(auction_id: int):
         commission_percent = auction.commission_percent
         quantity = auction.quantity
         sale_mode = auction.sale_mode
+        currency = auction.currency
         starts_at = auction.starts_at
         closes_at = auction.closes_at
     else:
         lot_number = request.form.get("lot_number", "").strip()
         group_id = request.form.get("group_id", "").strip()
         sale_mode = request.form.get("sale_mode", "")
+        currency = request.form.get("currency", "UYU")
         try:
             starting_price = (
                 None if auction.is_in_person
@@ -850,12 +872,19 @@ def edit_auction(auction_id: int):
         if sale_mode not in {"lot", "units"}:
             flash("Seleccioná si se vende como lote o por unidades.", "danger")
             return redirect(url_for("private_area.edit_auction", auction_id=auction.id))
+        if currency not in CURRENCY_SYMBOLS:
+            flash("Seleccioná pesos uruguayos o dólares para el precio del lote.", "danger")
+            return redirect(url_for("private_area.edit_auction", auction_id=auction.id))
         if starting_price is not None and (
             not starting_price.is_finite()
             or starting_price <= 0
             or starting_price > MAX_PRICE
         ):
-            flash("El precio base debe ser mayor que cero y no superar $U 9.999.999.999,99.", "danger")
+            flash(
+                "El precio base debe ser mayor que cero y no superar "
+                "9.999.999.999,99 en la moneda seleccionada.",
+                "danger",
+            )
             return redirect(url_for("private_area.edit_auction", auction_id=auction.id))
         if (
             not commission_percent.is_finite()
@@ -953,6 +982,7 @@ def edit_auction(auction_id: int):
             starting_price.quantize(Decimal("0.01")) if starting_price is not None else None
         )
         auction.current_price = auction.starting_price
+        auction.currency = currency
         auction.commission_percent = commission_percent.quantize(Decimal("0.01"))
         auction.quantity = quantity
         auction.sale_mode = sale_mode
