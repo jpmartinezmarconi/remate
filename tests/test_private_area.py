@@ -1521,8 +1521,8 @@ class PrivateAreaTest(unittest.TestCase):
         self.assertIn("data-auction-countdown", active_page)
         self.assertNotIn("Artículo FUTURE-01", active_page)
         self.assertNotIn("Artículo SOLD-01", active_page)
+        self.assertNotIn("Artículo ENDED-01", active_page)
         self.assertNotIn("Lotes subastados", active_page)
-        self.assertIn("Artículo ENDED-01", active_page)
         self.assertIn("Artículo FUTURE-01", upcoming_page)
         self.assertNotIn("Artículo LIVE-01", upcoming_page)
         self.assertNotIn("Artículo SOLD-01", upcoming_page)
@@ -1532,14 +1532,21 @@ class PrivateAreaTest(unittest.TestCase):
         )
         with self.app.app_context():
             sold_id = Auction.query.filter_by(lot_number="SOLD-01").one().id
+            ended_without_bids_id = (
+                Auction.query.filter_by(lot_number="ENDED-01").one().id
+            )
         self.assertNotIn(f'href="/subasta/{sold_id}"', active_page)
         result_page = self.client.get(f"/subasta/{sold_id}")
         self.assertEqual(result_page.status_code, 200)
         result_html = result_page.get_data(as_text=True)
         self.assertNotIn("soldwinner", result_html)
         self.assertIn("$U 150.00", result_html)
+        self.assertEqual(
+            self.client.get(f"/subasta/{ended_without_bids_id}").status_code,
+            404,
+        )
 
-    def test_unsold_lots_disappear_after_24_hours_and_can_be_relaunched(self):
+    def test_unsold_lots_are_hidden_publicly_and_can_be_relaunched(self):
         self.login()
         self.create_lot("UNSOLD-01")
         now = datetime.now(timezone.utc).replace(tzinfo=None)
@@ -1556,8 +1563,8 @@ class PrivateAreaTest(unittest.TestCase):
 
         with patch("routes.auction.utc_now_naive", return_value=now - timedelta(microseconds=1)):
             before = self.client.get("/subastas-activas").get_data(as_text=True)
-        self.assertIn("Artículo UNSOLD-01", before)
-        self.assertIn("Finalizado sin ofertas", before)
+        self.assertNotIn("Artículo UNSOLD-01", before)
+        self.assertEqual(self.client.get(f"/subasta/{auction_id}").status_code, 404)
 
         with patch("routes.auction.utc_now_naive", return_value=now):
             at_deadline = self.client.get("/subastas-activas").get_data(as_text=True)
