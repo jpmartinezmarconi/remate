@@ -27,8 +27,7 @@
           <label class="payment-method">
             <input class="form-check-input" type="radio" name="method" value="{{ method }}" {% if payment and payment.method == method %}checked{% endif %} required>
             <span><strong>{{ label }}</strong>
-              {% if method == "brou_transfer" %}<small>Cuenta BROU Nº 001901236 · Titular: JUAN MARTINEZ.</small>
-              {% else %}<small>Cuenta Mi Dinero Red Pagos Nº 9102129.</small>{% endif %}
+              <small>{{ payment_details[method] }}</small>
             </span>
           </label>
         {% endfor %}

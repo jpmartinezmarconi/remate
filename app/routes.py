@@ -8,6 +8,7 @@ from app.auction_reminders import (
     send_due_auction_closing_reminders,
     send_due_auction_outbid_notifications,
     send_due_auction_reminders,
+    send_due_auction_winner_notifications,
 )
 
 
@@ -39,6 +40,7 @@ def process_auction_reminders():
         ("auction_reminders", send_due_auction_reminders),
         ("closing_reminders", send_due_auction_closing_reminders),
         ("completion_notifications", send_due_auction_completion_notifications),
+        ("winner_notifications", send_due_auction_winner_notifications),
     )
     for name, job in jobs:
         try:

@@ -42,12 +42,13 @@ class ScheduledRemindersTest(unittest.TestCase):
         )
         self.assertEqual(response.status_code, 503)
 
+    @patch("app.routes.send_due_auction_winner_notifications", return_value=2)
     @patch("app.routes.send_due_auction_completion_notifications", side_effect=RuntimeError("failure"))
     @patch("app.routes.send_due_auction_closing_reminders", return_value=0)
     @patch("app.routes.send_due_auction_reminders", return_value=0)
     @patch("app.routes.send_due_auction_outbid_notifications", return_value=1)
     def test_failed_job_does_not_prevent_outbid_notifications(
-        self, outbid, reminders, closing, completion
+        self, outbid, reminders, closing, completion, winner
     ):
         response = self.client.post(
             "/api/internal/process-reminders",
@@ -55,10 +56,12 @@ class ScheduledRemindersTest(unittest.TestCase):
         )
         self.assertEqual(response.status_code, 503)
         self.assertEqual(response.json["sent"]["outbid_notifications"], 1)
+        self.assertEqual(response.json["sent"]["winner_notifications"], 2)
         self.assertEqual(response.json["failed"], ["completion_notifications"])
-        for job in (outbid, reminders, closing, completion):
+        for job in (outbid, reminders, closing, completion, winner):
             job.assert_called_once_with()
 
+    @patch("app.routes.send_due_auction_winner_notifications", return_value=6)
     @patch("app.routes.send_due_auction_outbid_notifications", return_value=3)
     @patch(
         "app.routes.send_due_auction_completion_notifications",
@@ -72,6 +75,7 @@ class ScheduledRemindersTest(unittest.TestCase):
         send_closing_reminders,
         send_completion_notifications,
         send_outbid_notifications,
+        send_winner_notifications,
     ):
         response = self.client.post(
             "/api/internal/process-reminders",
@@ -88,6 +92,7 @@ class ScheduledRemindersTest(unittest.TestCase):
                     "outbid_notifications": 3,
                     "auction_completion_notifications": 4,
                     "telegram_completion_notifications": 5,
+                    "winner_notifications": 6,
                 },
             },
         )
@@ -95,6 +100,7 @@ class ScheduledRemindersTest(unittest.TestCase):
         send_closing_reminders.assert_called_once_with()
         send_outbid_notifications.assert_called_once_with()
         send_completion_notifications.assert_called_once_with()
+        send_winner_notifications.assert_called_once_with()
 
 
 if __name__ == "__main__":

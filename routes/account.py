@@ -18,6 +18,12 @@ from flask import (
 
 from app.database import db
 from app.money import format_money
+from app.payments import (
+    PAYMENT_DETAILS,
+    PAYMENT_METHODS,
+    PAYMENT_PORTALS,
+    auction_payment_breakdown,
+)
 from app.email_notifications import send_business_notification
 from models.auction import Auction
 from models.auction_payment import AuctionPayment
@@ -28,14 +34,6 @@ from .security import csrf_protect
 
 
 account_bp = Blueprint("account", __name__, url_prefix="/cuenta")
-PAYMENT_METHODS = {
-    "brou_transfer": "Transferencia bancaria BROU",
-    "mi_dinero": "Mi Dinero / Red Pagos",
-}
-PAYMENT_PORTALS = {
-    "brou_transfer": "https://www.ebanking.brou.com.uy/frontend/",
-    "mi_dinero": "https://webapp.midinero.com.uy/",
-}
 TELEGRAM_USERNAME_PATTERN = re.compile(r"^[A-Za-z0-9_]{5,32}$")
 
 
@@ -85,12 +83,10 @@ def _winning_amount(auction: Auction) -> Decimal:
     )
     if winning_bid is None:
         raise ValueError("An auction without bids has no winning bid.")
-    multiplier = auction.quantity if auction.sale_mode == "units" else 1
-    hammer_total = Decimal(winning_bid.amount) * multiplier
-    return (
-        hammer_total
-        * (Decimal("1") + Decimal(auction.commission_percent) / Decimal("100"))
-    ).quantize(Decimal("0.01"))
+    return auction_payment_breakdown(
+        winning_bid.amount, auction.quantity, auction.sale_mode,
+        auction.commission_percent,
+    )[2]
 
 
 @account_bp.get("")
@@ -297,4 +293,5 @@ def pay_for_auction(auction_id: int):
         payment=payment,
         total=_winning_amount(auction),
         payment_methods=PAYMENT_METHODS,
+        payment_details=PAYMENT_DETAILS,
     )

@@ -1,6 +1,8 @@
 from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
+from email.utils import make_msgid
 from html import escape
+from pathlib import Path
 from urllib.parse import urljoin, urlsplit
 import smtplib
 import ssl
@@ -11,6 +13,7 @@ from sqlalchemy import or_
 from app.database import db
 from .money import format_money
 from app.mail_message import transactional_message
+from app.payments import PAYMENT_DETAILS, PAYMENT_METHODS, auction_payment_breakdown
 from models.auction import Auction
 from models.auction_closing_reminder import AuctionClosingReminder
 from models.auction_completion_notification import AuctionCompletionNotification
@@ -407,6 +410,151 @@ def send_due_auction_completion_notifications(
         telegram_sent_count,
     )
     return {"email": sent_count, "telegram": telegram_sent_count}
+
+
+def send_due_auction_winner_notifications(now: datetime | None = None) -> int:
+    now = now or datetime.now(timezone.utc)
+    if now.tzinfo is None:
+        raise ValueError("The notification dispatch time must include a timezone.")
+    now = now.astimezone(timezone.utc)
+    auction_ids = db.session.execute(
+        db.select(Auction.id)
+        .outerjoin(
+            AuctionCompletionNotification,
+            AuctionCompletionNotification.auction_id == Auction.id,
+        )
+        .where(
+            Auction.is_in_person.is_(False),
+            Auction.starts_at <= now,
+            Auction.closes_at <= now,
+            AuctionCompletionNotification.winner_sent_at.is_(None),
+            db.select(Bid.id).where(Bid.auction_id == Auction.id).exists(),
+        )
+        .order_by(Auction.closes_at.asc(), Auction.id.asc())
+    ).scalars().all()
+    if not auction_ids:
+        return 0
+
+    host, port, username, password, sender, base_url = _mail_configuration()
+    logo = (Path(current_app.static_folder) / "logoremate-email.png").read_bytes()
+    sent_count = 0
+    failed_count = 0
+    for auction_id in auction_ids:
+        try:
+            auction = db.session.execute(
+                db.select(Auction)
+                .where(Auction.id == auction_id)
+                .with_for_update(skip_locked=True)
+            ).scalar_one_or_none()
+            if auction is None:
+                db.session.rollback()
+                continue
+            notification = AuctionCompletionNotification.query.filter_by(
+                auction_id=auction_id
+            ).populate_existing().first()
+            if notification is not None and notification.winner_sent_at is not None:
+                db.session.rollback()
+                continue
+            winner_bid = (
+                Bid.query.filter_by(auction_id=auction_id)
+                .order_by(Bid.amount.desc(), Bid.created_at.asc(), Bid.id.asc())
+                .first()
+            )
+            if winner_bid is None:
+                db.session.rollback()
+                continue
+            winner = winner_bid.bidder
+            if not winner.email or "@" not in winner.email:
+                raise RuntimeError(f"Winner of auction {auction_id} has no valid email.")
+
+            auction_url = _auction_url(base_url, auction.id)
+            amount = format_money(winner_bid.amount, auction.currency)
+            subtotal, commission, total = auction_payment_breakdown(
+                winner_bid.amount, auction.quantity, auction.sale_mode,
+                auction.commission_percent,
+            )
+            quantity_label = (
+                f" × {auction.quantity} unidades" if auction.sale_mode == "units" else ""
+            )
+            subtotal_text = format_money(subtotal, auction.currency)
+            commission_text = format_money(commission, auction.currency)
+            total_text = format_money(total, auction.currency)
+            payment_options = [
+                f"{label}: {PAYMENT_DETAILS[method]}"
+                for method, label in PAYMENT_METHODS.items()
+            ]
+            logo_id = make_msgid()
+            message = transactional_message(
+                sender, winner.email, f"¡Ganaste la subasta! · {auction.title}"
+            )
+            message.set_content(
+                f"Hola {winner.username}:\n\n"
+                f"¡Felicitaciones! Tu oferta ganó el lote {auction.display_lot_number}: "
+                f"{auction.title}.\n\n"
+                f"Oferta ganadora: {amount}\n"
+                f"Importe de la oferta{quantity_label}: {subtotal_text}\n"
+                f"Comisión ({auction.commission_percent}%): {commission_text}\n"
+                f"Total de la adjudicación: {total_text}\n\n"
+                "Formas de pago:\n"
+                + "\n".join(payment_options)
+                + "\n\nUna vez realizada la transferencia, enviá el comprobante de pago "
+                "por WhatsApp al 096 164 645: https://wa.me/59896164645\n\n"
+                f"Ver el lote: {auction_url}\n\nRemate Martínez"
+            )
+            message.add_alternative(
+                "<!doctype html><html lang=\"es\"><body style=\"margin:0;padding:24px;"
+                "background:#f2f5f8;font-family:Arial,sans-serif;color:#1f2937\">"
+                "<main style=\"max-width:600px;margin:auto;padding:28px;background:#fff;"
+                "border-radius:12px\">"
+                f"<img src=\"cid:{logo_id[1:-1]}\" alt=\"Remate Martínez\" "
+                "width=\"100\" height=\"100\">"
+                "<h1>¡Ganaste la subasta!</h1>"
+                f"<p>Hola {escape(winner.username)}:</p>"
+                f"<p>¡Felicitaciones! Tu oferta ganó el lote "
+                f"<strong>{escape(auction.display_lot_number)}</strong>.</p>"
+                f"<h2>{escape(auction.title)}</h2>"
+                f"<p><strong>Oferta ganadora:</strong> {escape(amount)}</p>"
+                f"<p><strong>Importe de la oferta{escape(quantity_label)}:</strong> "
+                f"{escape(subtotal_text)}<br>"
+                f"<strong>Comisión ({escape(str(auction.commission_percent))}%):</strong> "
+                f"{escape(commission_text)}<br>"
+                f"<strong>Total de la adjudicación:</strong> {escape(total_text)}</p>"
+                "<h2>Formas de pago</h2>"
+                + "".join(f"<p>{escape(option)}</p>" for option in payment_options)
+                + "<p>Una vez realizada la transferencia, enviá el comprobante de pago "
+                "por <a href=\"https://wa.me/59896164645\">WhatsApp al 096 164 645</a>.</p>"
+                f"<p><a href=\"{escape(auction_url, quote=True)}\" "
+                "style=\"display:inline-block;padding:12px 18px;background:#064584;"
+                "color:white;text-decoration:none;border-radius:6px\">Ver lote</a></p>"
+                "<p>Remate Martínez</p></main></body></html>",
+                subtype="html",
+            )
+            message.get_payload()[-1].add_related(
+                logo, maintype="image", subtype="png", cid=logo_id
+            )
+            if notification is None:
+                notification = AuctionCompletionNotification(auction_id=auction_id)
+                db.session.add(notification)
+                db.session.flush()
+            with smtplib.SMTP(host, port, timeout=30) as mail_server:
+                mail_server.starttls(context=ssl.create_default_context())
+                mail_server.login(username, password)
+                mail_server.send_message(message)
+            notification.winner_sent_at = now
+            db.session.commit()
+            sent_count += 1
+        except (OSError, smtplib.SMTPException, RuntimeError, ValueError):
+            db.session.rollback()
+            failed_count += 1
+            current_app.logger.exception(
+                "Could not send winner email for auction %s; it remains pending.",
+                auction_id,
+            )
+
+    current_app.logger.info("Sent %s auction winner emails.", sent_count)
+    if failed_count:
+        raise RuntimeError(f"{failed_count} winner email(s) remain pending.")
+    return sent_count
 
 
 def send_due_auction_outbid_notifications(notification_id: int | None = None) -> int:

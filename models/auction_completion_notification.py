@@ -17,5 +17,9 @@ class AuctionCompletionNotification(db.Model):
         db.DateTime(timezone=True),
         nullable=True,
     )
+    winner_sent_at = db.Column(
+        db.DateTime(timezone=True),
+        nullable=True,
+    )
 
     auction = db.relationship("Auction")

@@ -5,7 +5,10 @@ import unittest
 from unittest.mock import patch
 
 from app import create_app
-from app.auction_reminders import send_due_auction_completion_notifications
+from app.auction_reminders import (
+    send_due_auction_completion_notifications,
+    send_due_auction_winner_notifications,
+)
 from app.database import db
 from models.auction import Auction
 from models.auction_completion_notification import AuctionCompletionNotification
@@ -42,7 +45,9 @@ class AuctionCompletionNotificationTest(unittest.TestCase):
             db.session.remove()
             db.drop_all()
 
-    def create_auction(self, title, *, closes_at, starts_at=None, bid=None):
+    def create_auction(
+        self, title, *, closes_at, starts_at=None, bid=None, email="buyer@example.test"
+    ):
         with self.app.app_context():
             group = AuctionGroup(name=f"Group {title}")
             auction = Auction(
@@ -63,7 +68,7 @@ class AuctionCompletionNotificationTest(unittest.TestCase):
                 bidder = User(
                     username=f"buyer-{title}",
                     full_name="<Buyer>",
-                    email="buyer@example.test",
+                    email=email,
                     phone="099123456",
                     shipping_address="18 de Julio 1000",
                     city="Montevideo",
@@ -212,6 +217,135 @@ class AuctionCompletionNotificationTest(unittest.TestCase):
     def test_rejects_naive_dispatch_time(self):
         with self.app.app_context(), self.assertRaises(ValueError):
             send_due_auction_completion_notifications(datetime.now())
+
+    @patch("app.auction_reminders.smtplib.SMTP")
+    def test_sends_winner_email_for_existing_completion_and_only_once(self, smtp):
+        now = datetime.now(timezone.utc)
+        auction_id = self.create_auction(
+            "<Lote ganador>", closes_at=now - timedelta(days=2), bid="paid"
+        )
+        self.create_auction("Sin ofertas", closes_at=now - timedelta(days=1))
+        self.create_auction(
+            "Activa", closes_at=now + timedelta(hours=1), bid="paid",
+            email="active@example.test",
+        )
+        in_person_id = self.create_auction(
+            "Presencial", closes_at=now - timedelta(days=1), bid="paid",
+            email="in-person@example.test",
+        )
+        with self.app.app_context():
+            db.session.get(Auction, in_person_id).is_in_person = True
+            lower_bidder = User(
+                username="otro",
+                email="other@example.test",
+            )
+            lower_bidder.set_password("safe-password")
+            db.session.add(
+                Bid(amount=Decimal("125"), auction_id=auction_id, bidder=lower_bidder)
+            )
+            db.session.add(AuctionCompletionNotification(auction_id=auction_id, sent_at=now))
+            db.session.commit()
+            self.assertEqual(send_due_auction_winner_notifications(now), 1)
+            self.assertIsNotNone(
+                db.session.get(AuctionCompletionNotification, auction_id).winner_sent_at
+            )
+            self.assertEqual(send_due_auction_winner_notifications(now), 0)
+
+        message = smtp.return_value.__enter__.return_value.send_message.call_args.args[0]
+        self.assertEqual(message["To"], "buyer@example.test")
+        self.assertIn("Ganaste", message["Subject"])
+        text = message.get_body(("plain",)).get_content()
+        self.assertIn("¡Felicitaciones!", text)
+        html = message.get_body(("html",)).get_content()
+        for body in (text, html):
+            for detail in (
+                "$U 150.00", "$U 30.00", "$U 180.00",
+                "20.00%", "001901236", "JUAN MARTINEZ", "9102129",
+                "comprobante de pago", "WhatsApp", "096 164 645",
+                "https://wa.me/59896164645",
+            ):
+                self.assertIn(detail, body)
+            self.assertNotIn("ya figura como pagado", body)
+            self.assertNotIn("no vuelvas a pagar", body)
+        self.assertIn("&lt;Lote ganador&gt;", html)
+        self.assertIn("cid:", html)
+        self.assertEqual(message.get_body(("html",)).get_content_type(), "text/html")
+        logo = next(part for part in message.walk() if part.get_content_type() == "image/png")
+        self.assertIn(f"cid:{logo['Content-ID'][1:-1]}", html)
+        self.assertTrue(logo.get_content().startswith(b"\x89PNG\r\n\x1a\n"))
+        smtp.return_value.__enter__.return_value.send_message.assert_called_once()
+
+    @patch("app.auction_reminders.smtplib.SMTP")
+    def test_winner_email_calculates_units_without_mentioning_payment_status(self, smtp):
+        now = datetime.now(timezone.utc)
+        auction_id = self.create_auction(
+            "Venta por unidades", closes_at=now - timedelta(minutes=1), bid="paid"
+        )
+        with self.app.app_context():
+            auction = db.session.get(Auction, auction_id)
+            auction.sale_mode = "units"
+            auction.quantity = 3
+            auction.currency = "USD"
+            auction.commission_percent = Decimal("17.50")
+            Bid.query.filter_by(auction_id=auction_id).one().amount = Decimal("150.01")
+            AuctionPayment.query.filter_by(auction_id=auction_id).one().status = "paid"
+            db.session.commit()
+            self.assertEqual(send_due_auction_winner_notifications(now), 1)
+
+        message = smtp.return_value.__enter__.return_value.send_message.call_args.args[0]
+        for part in ("plain", "html"):
+            body = message.get_body((part,)).get_content()
+            for detail in (
+                "US$ 150.01", "3 unidades", "US$ 450.03",
+                "17.50%", "US$ 78.76", "US$ 528.79",
+                "comprobante de pago", "WhatsApp",
+            ):
+                self.assertIn(detail, body)
+            self.assertNotIn("ya figura como pagado", body)
+            self.assertNotIn("no vuelvas a pagar", body)
+
+    @patch("app.auction_reminders.smtplib.SMTP")
+    def test_failed_winner_email_remains_pending_and_is_retried(self, smtp):
+        now = datetime.now(timezone.utc)
+        auction_id = self.create_auction(
+            "Reintento ganador", closes_at=now - timedelta(minutes=1), bid="paid"
+        )
+        mail_server = smtp.return_value.__enter__.return_value
+        mail_server.send_message.side_effect = OSError("offline")
+        with self.app.app_context(), patch.object(self.app.logger, "exception"):
+            with self.assertRaises(RuntimeError):
+                send_due_auction_winner_notifications(now)
+            notification = db.session.get(AuctionCompletionNotification, auction_id)
+            self.assertTrue(notification is None or notification.winner_sent_at is None)
+            mail_server.send_message.side_effect = None
+            self.assertEqual(send_due_auction_winner_notifications(now), 1)
+            self.assertEqual(send_due_auction_winner_notifications(now), 0)
+
+    @patch("app.auction_reminders.smtplib.SMTP")
+    def test_scheduled_dispatch_sends_to_business_and_winner_once(self, smtp):
+        self.app.config.update(
+            REMINDER_TRIGGER_SECRET="test-secret",
+            TELEGRAM_BOT_TOKEN=None,
+        )
+        self.create_auction(
+            "Venta", closes_at=datetime.now(timezone.utc) - timedelta(minutes=1),
+            bid="paid",
+        )
+        with patch("app.routes.send_due_auction_outbid_notifications", return_value=0), \
+             patch("app.routes.send_due_auction_reminders", return_value=0), \
+             patch("app.routes.send_due_auction_closing_reminders", return_value=0):
+            client = self.app.test_client()
+            headers = {"Authorization": "Bearer test-secret"}
+            first = client.post("/api/internal/process-reminders", headers=headers)
+            second = client.post("/api/internal/process-reminders", headers=headers)
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual(first.json["sent"]["winner_notifications"], 1)
+        self.assertEqual(second.json["sent"]["winner_notifications"], 0)
+        recipients = [
+            call.args[0]["To"]
+            for call in smtp.return_value.__enter__.return_value.send_message.call_args_list
+        ]
+        self.assertCountEqual(recipients, ["remateonline@yahoo.com", "buyer@example.test"])
 
 
 if __name__ == "__main__":
