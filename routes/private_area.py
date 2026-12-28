@@ -211,6 +211,11 @@ def logout():
 def dashboard():
     auctions = Auction.query.order_by(Auction.created_at.desc(), Auction.id.desc()).all()
     groups = AuctionGroup.query.order_by(AuctionGroup.name.asc()).all()
+    lots_by_group = {group.id: {} for group in groups}
+    for auction in auctions:
+        lot_id = auction.lot_identity_id or auction.id
+        lots_by_group[auction.group_id].setdefault(lot_id, []).append(auction)
+    visible_lot_count = sum(len(lots) for lots in lots_by_group.values())
     photo_counts = dict(
         db.session.query(AuctionImage.auction_id, func.count(AuctionImage.id))
         .group_by(AuctionImage.auction_id)
@@ -218,7 +223,8 @@ def dashboard():
     )
     return render_template(
         "private_dashboard.html",
-        auctions=auctions,
+        lots_by_group=lots_by_group,
+        visible_lot_count=visible_lot_count,
         photo_counts=photo_counts,
         groups=groups,
         min_start_time=(
@@ -792,6 +798,17 @@ def edit_auction(auction_id: int):
         if duplicate_lots.first():
             flash("Ese número de lote ya existe dentro del grupo seleccionado.", "danger")
             return redirect(url_for("private_area.edit_auction", auction_id=auction.id))
+        if Auction.query.filter(
+            Auction.group_id == group.id,
+            Auction.id != auction.id,
+            or_(
+                Auction.id == (auction.lot_identity_id or auction.id),
+                Auction.lot_identity_id == (auction.lot_identity_id or auction.id),
+            ),
+            Auction.closes_at > now_utc,
+        ).first():
+            flash("Este lote ya tiene una publicación activa o próxima.", "warning")
+            return redirect(url_for("private_area.edit_auction", auction_id=auction.id))
 
         photos = _uploaded_photos()
         if photos is None:
@@ -812,6 +829,7 @@ def edit_auction(auction_id: int):
             lot_number=lot_number,
             group_name=group.name,
             sales_group=group,
+            lot_identity_id=auction.lot_identity_id or auction.id,
             starting_price=starting_price.quantize(Decimal("0.01")),
             current_price=starting_price.quantize(Decimal("0.01")),
             currency=currency,
@@ -1137,6 +1155,9 @@ def relaunch_group_auctions(group_id: int):
     if len(auctions) != len(auction_ids):
         flash("La selección contiene lotes que no pertenecen a este grupo.", "danger")
         return redirect(url_for("private_area.dashboard"))
+    if len({auction.lot_identity_id or auction.id for auction in auctions}) != len(auctions):
+        flash("Seleccioná solo una ronda de cada lote.", "warning")
+        return redirect(url_for("private_area.dashboard"))
 
     now_utc = datetime.now(timezone.utc).replace(tzinfo=None)
     closes_at_utc = now_utc + timedelta(days=2)
@@ -1155,7 +1176,11 @@ def relaunch_group_auctions(group_id: int):
         with db.session.no_autoflush:
             duplicate = Auction.query.filter(
                 Auction.group_id == group.id,
-                Auction.lot_number == auction.lot_number,
+                or_(
+                    Auction.lot_number == auction.lot_number,
+                    Auction.id == (auction.lot_identity_id or auction.id),
+                    Auction.lot_identity_id == (auction.lot_identity_id or auction.id),
+                ),
                 Auction.closes_at > now_utc,
             ).first()
         if duplicate is not None:
@@ -1182,6 +1207,7 @@ def relaunch_group_auctions(group_id: int):
             lot_number=auction.lot_number,
             group_name=group.name,
             sales_group=group,
+            lot_identity_id=auction.lot_identity_id or auction.id,
             starting_price=starting_price,
             current_price=starting_price,
             currency=auction.currency,

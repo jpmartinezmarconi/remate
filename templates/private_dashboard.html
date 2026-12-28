@@ -135,31 +135,30 @@
 
   <section class="private-panel mt-4">
     <div class="d-flex flex-wrap justify-content-between align-items-end gap-2 mb-3">
-      <div><h2 class="mb-1">Grupos y lotes</h2><p class="text-secondary mb-0">Los lotes activos aparecen en “Subastas activas”. Al eliminar un lote también se elimina su historial de pujas y pagos.</p></div>
-      <span class="auction-count">{{ auctions|length }} lote{{ '' if auctions|length == 1 else 's' }}</span>
+      <div><h2 class="mb-1">Grupos y lotes</h2><p class="text-secondary mb-0">Cada lote se muestra una sola vez. Las rondas anteriores conservan sus pujas y pagos; al eliminar una ronda se elimina su historial.</p></div>
+      <span class="auction-count">{{ visible_lot_count }} lote{{ '' if visible_lot_count == 1 else 's' }}</span>
     </div>
     {% if groups %}
       {% for group in groups %}
+        {% set lots = lots_by_group[group.id] %}
         <article class="border rounded-3 p-3 mb-3">
           <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
-            <div><h3 class="h5 mb-1">{{ group.name }}</h3><span class="text-secondary">{{ group.auctions|length }} lote{{ '' if group.auctions|length == 1 else 's' }}</span></div>
+            <div><h3 class="h5 mb-1">{{ group.name }}</h3><span class="text-secondary">{{ lots|length }} lote{{ '' if lots|length == 1 else 's' }}</span></div>
             <form method="post" action="{{ url_for('private_area.delete_group', group_id=group.id) }}" onsubmit="return confirm('¿Está seguro que va a eliminar todo el grupo?');">
               <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
               <button class="btn btn-sm btn-outline-danger" type="submit">Eliminar grupo completo</button>
             </form>
           </div>
-          {% if group.auctions %}
-            <form id="bulk-delete-{{ group.id }}" method="post" action="{{ url_for('private_area.delete_group_auctions', group_id=group.id) }}" onsubmit="return confirm('¿Eliminar los lotes seleccionados?');">
-              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-            </form>
-            <form id="bulk-relaunch-{{ group.id }}" method="post" action="{{ url_for('private_area.relaunch_group_auctions', group_id=group.id) }}" onsubmit="return confirm('¿Republicar los lotes seleccionados ahora, conservando su grupo, precio base y cantidad?');">
+          {% if lots %}
+            <form id="bulk-delete-{{ group.id }}" method="post" action="{{ url_for('private_area.delete_group_auctions', group_id=group.id) }}">
               <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             </form>
             <div class="table-responsive">
               <table class="table align-middle private-auction-table">
                 <thead><tr><th>Seleccionar</th><th>Lote</th><th>Artículo / precio base</th><th>Comisión</th><th>Estado</th><th>Pujas</th><th>Fotos</th><th>Portada</th><th>Acción</th></tr></thead>
                 <tbody>
-                  {% for auction in group.auctions|sort(attribute='created_at', reverse=true) %}
+                  {% for rounds in lots.values() %}
+                    {% set auction = rounds[0] %}
                     <tr>
                       <td><input class="form-check-input" type="checkbox" name="auction_ids" value="{{ auction.id }}" form="bulk-delete-{{ group.id }}" aria-label="Seleccionar lote {{ auction.display_lot_number }}"></td>
                       <td><strong>{{ auction.display_lot_number }}</strong></td>
@@ -179,12 +178,30 @@
                       <td>
                         <div class="d-flex flex-wrap gap-2">
                           <a class="btn btn-sm btn-outline-primary" href="{{ url_for('private_area.edit_auction', auction_id=auction.id) }}">Editar</a>
-                          <form method="post" action="{{ url_for('private_area.delete_group_auctions', group_id=group.id) }}" onsubmit="return confirm('¿Eliminar este lote?');">
+                          <form method="post" action="{{ url_for('private_area.delete_group_auctions', group_id=group.id) }}" onsubmit="return confirm('¿Eliminar esta ronda y su historial?');">
                             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                             <input type="hidden" name="auction_ids" value="{{ auction.id }}">
                             <button class="btn btn-sm btn-outline-danger" type="submit">Eliminar</button>
                           </form>
                         </div>
+                        {% if rounds|length > 1 %}
+                          <details class="mt-2">
+                            <summary>Rondas anteriores ({{ rounds|length - 1 }})</summary>
+                            <ul class="mb-0 ps-3">
+                              {% for previous in rounds[1:] %}
+                                <li>
+                                  {{ previous.display_lot_number }} · {{ previous.title }} · {{ previous.closes_at_montevideo.strftime('%d/%m/%Y %H:%M') }}
+                                  <a href="{{ url_for('private_area.edit_auction', auction_id=previous.id) }}">Ver o editar</a>
+                                  <form method="post" action="{{ url_for('private_area.delete_group_auctions', group_id=group.id) }}" onsubmit="return confirm('¿Eliminar esta ronda anterior y su historial?');">
+                                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                    <input type="hidden" name="auction_ids" value="{{ previous.id }}">
+                                    <button class="btn btn-sm btn-outline-danger" type="submit">Eliminar ronda</button>
+                                  </form>
+                                </li>
+                              {% endfor %}
+                            </ul>
+                          </details>
+                        {% endif %}
                       </td>
                     </tr>
                   {% endfor %}
@@ -192,8 +209,8 @@
               </table>
             </div>
             <div class="d-flex flex-wrap gap-2">
-              <button class="btn btn-sm btn-auction" type="submit" form="bulk-relaunch-{{ group.id }}">Republicar lotes seleccionados</button>
-              <button class="btn btn-sm btn-danger" type="submit" form="bulk-delete-{{ group.id }}">Eliminar lotes seleccionados</button>
+              <button class="btn btn-sm btn-auction" type="submit" form="bulk-delete-{{ group.id }}" formaction="{{ url_for('private_area.relaunch_group_auctions', group_id=group.id) }}" onclick="return confirm('¿Republicar los lotes seleccionados ahora, conservando su grupo, precio base y cantidad?');">Republicar lotes seleccionados</button>
+              <button class="btn btn-sm btn-danger" type="submit" form="bulk-delete-{{ group.id }}" onclick="return confirm('¿Eliminar las rondas seleccionadas y su historial?');">Eliminar lotes seleccionados</button>
             </div>
           {% else %}
             <p class="empty-state mb-0">Este grupo todavía no tiene lotes.</p>
@@ -241,19 +258,5 @@
   startScheduled.addEventListener("change", updateScheduledStart);
   updateScheduledStart();
 
-  document.querySelectorAll('form[id^="bulk-relaunch-"]').forEach((relaunchForm) => {
-    relaunchForm.addEventListener("submit", () => {
-      const suffix = relaunchForm.id.replace("bulk-relaunch-", "");
-      const deleteForm = document.getElementByById(`bulk-delete-${suffix}`);
-      relaunchForm.querySelectorAll('input[name="auction_ids"]').forEach((input) => input.remove());
-      deleteForm.querySelectorAll('input[name="auction_ids"]:checked').forEach((checkbox) => {
-        const input = document.createElement("input");
-        input.type = "hidden";
-        input.name = "auction_ids";
-        input.value = checkbox.value;
-        relaunchForm.appendChild(input);
-      });
-    });
-  });
 </script>
 {% endblock %}

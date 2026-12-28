@@ -24,6 +24,7 @@ class Auction(db.Model):
     group_id = db.Column(
         db.Integer, db.ForeignKey("auction_group.id"), nullable=False, index=True
     )
+    lot_identity_id = db.Column(db.Integer, nullable=True)
     featured_on_home = db.Column(db.Boolean, nullable=False, default=False)
     starts_at = db.Column(
         db.DateTime(timezone=True),

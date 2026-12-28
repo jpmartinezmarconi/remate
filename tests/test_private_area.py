@@ -1161,6 +1161,37 @@ class PrivateAreaTest(unittest.TestCase):
             self.assertIsNone(relaunch.photos[0].data)
             self.assertTrue(relaunch.is_upcoming)
             self.assertEqual(relaunch.closes_at_montevideo.hour, 22)
+            self.assertEqual(relaunch.lot_identity_id, previous_id)
+            relaunch_id = relaunch.id
+
+        page = self.client.get("/area-privada/panel").get_data(as_text=True)
+        self.assertIn('<span class="auction-count">1 lote</span>', page)
+        self.assertIn("Rondas anteriores (1)", page)
+        self.assertIn(f'name="auction_ids" value="{relaunch_id}" form=', page)
+        self.assertNotIn(f'name="auction_ids" value="{previous_id}" form=', page)
+        self.assertIn(f"/area-privada/lotes/{previous_id}/editar", page)
+        history = self.client.get("/area-privada/historial-pujas").get_data(as_text=True)
+        self.assertIn("Artículo RELIST-01", history)
+
+        duplicate = self.client.post(
+            edit_url,
+            data={
+                "csrf_token": self.csrf_token(),
+                "action": "relaunch",
+                "title": "Otro nombre",
+                "description": "Descripción",
+                "lot_number": "RELIST-03",
+                "commission_percent": "20",
+                "quantity": "1",
+                "sale_mode": "lot",
+                "start_mode": "now",
+                "closes_on": closes_on,
+            },
+            follow_redirects=True,
+        )
+        self.assertIn("ya tiene una publicación activa o próxima", duplicate.get_data(as_text=True))
+        with self.app.app_context():
+            self.assertEqual(Auction.query.count(), 2)
 
     def test_finished_lot_can_be_relaunched_immediately(self):
         self.login()
@@ -1655,23 +1686,20 @@ class PrivateAreaTest(unittest.TestCase):
             self.assertTrue(
                 Auction.query.filter_by(title="Artículo republicado otra vez").one().is_active
             )
-            bulk_auction = Auction.query.filter_by(title="Artículo republicado otra vez").one()
-            bulk_auction.starts_at = now - timedelta(hours=26)
-            bulk_auction.closes_at = now - timedelta(hours=25)
-            original = db.session.get(Auction, auction_id)
-            original.starts_at = now - timedelta(hours=26)
-            original.closes_at = now - timedelta(hours=25)
-            relaunch = db.session.get(Auction, relaunch_id)
-            relaunch.starts_at = now - timedelta(hours=26)
-            relaunch.closes_at = now - timedelta(hours=25)
-            original.lot_number = "UNSOLD-01"
-            relaunch.lot_number = "UNSOLD-02"
-            bulk_auction.lot_number = "UNSOLD-03"
+
+    def test_bulk_relaunch_shows_one_row_per_lot_and_retains_previous_rounds(self):
+        self.login()
+        self.create_lot("BULK-01")
+        self.create_lot("BULK-02")
+        now = datetime.now(timezone.utc).replace(tzinfo=None)
+        with self.app.app_context():
+            originals = Auction.query.order_by(Auction.id).all()
+            for auction in originals:
+                auction.starts_at = now - timedelta(days=2)
+                auction.closes_at = now - timedelta(days=1)
             db.session.commit()
-            bulk_ids = [auction_id, relaunch.id, bulk_auction.id]
-            group_id = original.group_id
-            original_price = original.starting_price
-            original_quantity = original.quantity
+            bulk_ids = [auction.id for auction in originals]
+            group_id = originals[0].group_id
 
         bulk_response = self.client.post(
             f"/area-privada/grupos/{group_id}/lotes/republicar",
@@ -1681,18 +1709,39 @@ class PrivateAreaTest(unittest.TestCase):
             },
             follow_redirects=True,
         )
-        self.assertIn("Se republicaron 3 lotes", bulk_response.get_data(as_text=True))
+        page = bulk_response.get_data(as_text=True)
+        self.assertIn("Se republicaron 2 lotes", page)
+        self.assertIn('<span class="auction-count">2 lotes</span>', page)
+        self.assertEqual(page.count("Rondas anteriores (1)"), 2)
+        self.assertIn('form="bulk-delete-', page)
+        self.assertIn(f'formaction="/area-privada/grupos/{group_id}/lotes/republicar"', page)
         with self.app.app_context():
-            self.assertEqual(Auction.query.filter_by(group_id=group_id).count(), 6)
+            self.assertEqual(Auction.query.filter_by(group_id=group_id).count(), 4)
             republished = Auction.query.filter(
                 Auction.id.notin_(bulk_ids),
                 Auction.group_id == group_id,
             ).all()
-            self.assertEqual(len(republished), 3)
+            self.assertEqual({auction.lot_identity_id for auction in republished}, set(bulk_ids))
             for auction in republished:
-                self.assertEqual(auction.starting_price, original_price)
-                self.assertGreaterEqual(auction.quantity, 1)
                 self.assertTrue(auction.is_active)
+
+            republished[0].starts_at = now - timedelta(days=2)
+            republished[0].closes_at = now - timedelta(days=1)
+            previous_id = republished[0].lot_identity_id
+            latest_id = republished[0].id
+            db.session.commit()
+
+        rejected = self.client.post(
+            f"/area-privada/grupos/{group_id}/lotes/republicar",
+            data={
+                "csrf_token": self.csrf_token(),
+                "auction_ids": [str(previous_id), str(latest_id)],
+            },
+            follow_redirects=True,
+        )
+        self.assertIn("Seleccioná solo una ronda de cada lote", rejected.get_data(as_text=True))
+        with self.app.app_context():
+            self.assertEqual(Auction.query.filter_by(group_id=group_id).count(), 4)
 
     def test_scheduled_auction_can_be_subscribed_to_and_sends_one_email(self):
         self.login()
