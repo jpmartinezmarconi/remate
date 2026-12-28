@@ -152,6 +152,9 @@
             <form id="bulk-delete-{{ group.id }}" method="post" action="{{ url_for('private_area.delete_group_auctions', group_id=group.id) }}" onsubmit="return confirm('¿Eliminar los lotes seleccionados?');">
               <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             </form>
+            <form id="bulk-relaunch-{{ group.id }}" method="post" action="{{ url_for('private_area.relaunch_group_auctions', group_id=group.id) }}" onsubmit="return confirm('¿Republicar los lotes seleccionados ahora, conservando su grupo, precio base y cantidad?');">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            </form>
             <div class="table-responsive">
               <table class="table align-middle private-auction-table">
                 <thead><tr><th>Seleccionar</th><th>Lote</th><th>Artículo / precio base</th><th>Comisión</th><th>Estado</th><th>Pujas</th><th>Fotos</th><th>Portada</th><th>Acción</th></tr></thead>
@@ -188,7 +191,10 @@
                 </tbody>
               </table>
             </div>
-            <button class="btn btn-sm btn-danger" type="submit" form="bulk-delete-{{ group.id }}">Eliminar lotes seleccionados</button>
+            <div class="d-flex flex-wrap gap-2">
+              <button class="btn btn-sm btn-auction" type="submit" form="bulk-relaunch-{{ group.id }}">Republicar lotes seleccionados</button>
+              <button class="btn btn-sm btn-danger" type="submit" form="bulk-delete-{{ group.id }}">Eliminar lotes seleccionados</button>
+            </div>
           {% else %}
             <p class="empty-state mb-0">Este grupo todavía no tiene lotes.</p>
           {% endif %}
@@ -234,5 +240,20 @@
   startNow.addEventListener("change", updateScheduledStart);
   startScheduled.addEventListener("change", updateScheduledStart);
   updateScheduledStart();
+
+  document.querySelectorAll('form[id^="bulk-relaunch-"]').forEach((relaunchForm) => {
+    relaunchForm.addEventListener("submit", () => {
+      const suffix = relaunchForm.id.replace("bulk-relaunch-", "");
+      const deleteForm = document.getElementByById(`bulk-delete-${suffix}`);
+      relaunchForm.querySelectorAll('input[name="auction_ids"]').forEach((input) => input.remove());
+      deleteForm.querySelectorAll('input[name="auction_ids"]:checked').forEach((checkbox) => {
+        const input = document.createElement("input");
+        input.type = "hidden";
+        input.name = "auction_ids";
+        input.value = checkbox.value;
+        relaunchForm.appendChild(input);
+      });
+    });
+  });
 </script>
 {% endblock %}

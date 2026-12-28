@@ -155,7 +155,7 @@
       <hr class="my-4">
       <div class="mb-3">
         <h2 class="h4">Publicar este artículo en un nuevo remate</h2>
-        <p class="text-secondary mb-0">Se conservarán las pujas y pagos del remate anterior. La nueva publicación será online, con su propio precio, fecha, cuenta regresiva e historial. Las fotos actuales se copiarán.</p>
+        <p class="text-secondary mb-0">Se conservarán las pujas y pagos del remate anterior. La republicación permanecerá en el mismo grupo y conservará el precio base original y la moneda. Podés ajustar la cantidad y la modalidad. Las fotos actuales se copiarán.</p>
       </div>
       <form method="post" action="{{ url_for('private_area.edit_auction', auction_id=auction.id) }}" enctype="multipart/form-data" class="row g-3">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
@@ -170,22 +170,15 @@
         </div>
         <div class="col-md-6">
           <label class="form-label" for="relaunch-group">Grupo de ventas</label>
-          <select class="form-select" id="relaunch-group" name="group_id" required>
-            {% for group in groups %}
-              <option value="{{ group.id }}" {% if group.id == auction.group_id %}selected{% endif %}>{{ group.name }}</option>
-            {% endfor %}
-          </select>
+          <input class="form-control" id="relaunch-group" value="{{ auction.group_name }}" disabled>
         </div>
         <div class="col-md-3">
-          <label class="form-label" for="relaunch-starting-price">Precio base</label>
-          <input class="form-control" id="relaunch-starting-price" name="starting_price" type="number" min="0.01" max="9999999999.99" step="0.01" value="{{ auction.starting_price if auction.starting_price is not none else '' }}" required>
+          <label class="form-label" for="relaunch-starting-price">Precio base original ({{ auction.currency }})</label>
+          <input class="form-control" id="relaunch-starting-price" value="{{ auction.starting_price }}" disabled>
         </div>
         <div class="col-md-3">
-          <label class="form-label" for="relaunch-currency">Moneda</label>
-          <select class="form-select" id="relaunch-currency" name="currency" required>
-            <option value="UYU" {% if auction.currency == "UYU" %}selected{% endif %}>Pesos uruguayos (UYU)</option>
-            <option value="USD" {% if auction.currency == "USD" %}selected{% endif %}>Dólares (USD)</option>
-          </select>
+          <label class="form-label">Moneda</label>
+          <input class="form-control" value="{{ auction.currency }}" disabled>
         </div>
         <div class="col-md-3">
           <label class="form-label" for="relaunch-commission">Comisión (%)</label>

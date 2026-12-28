@@ -668,7 +668,11 @@ def edit_auction(auction_id: int):
     has_history = bool(_lots_with_history([auction.id]))
     groups = AuctionGroup.query.order_by(AuctionGroup.name.asc()).all()
     now = datetime.now(timezone.utc)
-    can_relaunch = not auction.is_active and not auction.is_upcoming
+    can_relaunch = (
+        not auction.is_in_person
+        and not auction.is_active
+        and not auction.is_upcoming
+    )
     relaunch_starts_at = (now + timedelta(minutes=2)).replace(
         second=0, microsecond=0
     )
@@ -699,14 +703,9 @@ def edit_auction(auction_id: int):
         title = request.form.get("title", "").strip()
         description = request.form.get("description", "").strip()
         lot_number = request.form.get("lot_number", "").strip()
-        group_id = request.form.get("group_id", "").strip()
         sale_mode = request.form.get("sale_mode", "")
         start_mode = request.form.get("start_mode", "")
-        currency = request.form.get("currency", "UYU")
         try:
-            starting_price = Decimal(
-                request.form.get("starting_price", "").replace(",", ".")
-            )
             commission_percent = Decimal(
                 request.form.get("commission_percent", "").replace(",", ".")
             )
@@ -715,7 +714,9 @@ def edit_auction(auction_id: int):
             flash("Revisá los datos del nuevo remate.", "danger")
             return redirect(url_for("private_area.edit_auction", auction_id=auction.id))
 
-        group = db.session.get(AuctionGroup, group_id) if group_id.isdigit() else None
+        group = auction.sales_group
+        starting_price = auction.starting_price
+        currency = auction.currency
         if not title or len(title) > 160 or not description:
             flash("El título y la descripción son obligatorios.", "danger")
             return redirect(url_for("private_area.edit_auction", auction_id=auction.id))
@@ -723,7 +724,7 @@ def edit_auction(auction_id: int):
             flash("Ingresá un número de lote de hasta 40 caracteres.", "danger")
             return redirect(url_for("private_area.edit_auction", auction_id=auction.id))
         if group is None:
-            flash("Seleccioná un grupo de ventas válido.", "danger")
+            flash("El lote no tiene un grupo de ventas válido.", "danger")
             return redirect(url_for("private_area.edit_auction", auction_id=auction.id))
         if sale_mode not in {"lot", "units"}:
             flash("Seleccioná si se vende como lote o por unidades.", "danger")
@@ -1103,6 +1104,105 @@ def delete_group(group_id: int):
     db.session.delete(group)
     db.session.commit()
     flash(f"Se eliminó el grupo «{group_name}» y sus lotes.", "success")
+    return redirect(url_for("private_area.dashboard"))
+
+
+@private_area_bp.post("/grupos/<int:group_id>/lotes/republicar")
+@private_area_required
+@csrf_protect
+def relaunch_group_auctions(group_id: int):
+    group = db.session.get(AuctionGroup, group_id)
+    if group is None:
+        abort(404)
+
+    raw_ids = request.form.getlist("auction_ids")
+    try:
+        auction_ids = list(dict.fromkeys(int(value) for value in raw_ids))
+    except ValueError:
+        flash("La selección de lotes no es válida.", "danger")
+        return redirect(url_for("private_area.dashboard"))
+    if not auction_ids or any(auction_id <= 0 for auction_id in auction_ids):
+        flash("Seleccioná uno o más lotes para republicar.", "warning")
+        return redirect(url_for("private_area.dashboard"))
+
+    auctions = (
+        Auction.query.filter(
+            Auction.group_id == group.id,
+            Auction.id.in_(auction_ids),
+        )
+        .order_by(Auction.id.asc())
+        .with_for_update()
+        .all()
+    )
+    if len(auctions) != len(auction_ids):
+        flash("La selección contiene lotes que no pertenecen a este grupo.", "danger")
+        return redirect(url_for("private_area.dashboard"))
+
+    now_utc = datetime.now(timezone.utc).replace(tzinfo=None)
+    closes_at_utc = now_utc + timedelta(days=2)
+    relaunches = []
+    for auction in auctions:
+        if auction.is_in_person:
+            flash("Los lotes de subasta en local no se pueden republicar online.", "danger")
+            return redirect(url_for("private_area.dashboard"))
+        if auction.is_active or auction.is_upcoming:
+            flash("Solo se pueden republicar lotes que ya hayan finalizado.", "warning")
+            return redirect(url_for("private_area.dashboard"))
+        if auction.starting_price is None:
+            flash("El lote seleccionado no tiene un precio base válido.", "danger")
+            return redirect(url_for("private_area.dashboard"))
+
+        with db.session.no_autoflush:
+            duplicate = Auction.query.filter(
+                Auction.group_id == group.id,
+                Auction.lot_number == auction.lot_number,
+                Auction.closes_at > now_utc,
+            ).first()
+        if duplicate is not None:
+            flash(
+                f"El lote {auction.display_lot_number} ya tiene una publicación activa o próxima.",
+                "warning",
+            )
+            return redirect(url_for("private_area.dashboard"))
+
+        copied_photos = [
+            AuctionImage(
+                filename=photo.filename,
+                content_type=photo.content_type,
+                data=photo.data,
+                cloud_url=photo.cloud_url,
+                cloud_public_id=photo.cloud_public_id,
+            )
+            for photo in auction.photos
+        ]
+        starting_price = auction.starting_price.quantize(Decimal("0.01"))
+        relaunch = Auction(
+            title=auction.title,
+            description=auction.description,
+            lot_number=auction.lot_number,
+            group_name=group.name,
+            sales_group=group,
+            starting_price=starting_price,
+            current_price=starting_price,
+            currency=auction.currency,
+            commission_percent=auction.commission_percent,
+            quantity=auction.quantity,
+            sale_mode=auction.sale_mode,
+            featured_on_home=False,
+            starts_at=now_utc,
+            closes_at=closes_at_utc,
+            photos=copied_photos,
+        )
+        db.session.add(relaunch)
+        relaunches.append(relaunch)
+
+    if not _commit_auction():
+        return redirect(url_for("private_area.dashboard"))
+    flash(
+        f"Se republicaron {len(relaunches)} lote{'' if len(relaunches) == 1 else 's'} "
+        f"dentro del grupo «{group.name}».",
+        "success",
+    )
     return redirect(url_for("private_area.dashboard"))
 
 

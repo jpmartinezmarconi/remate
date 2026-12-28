@@ -6,7 +6,7 @@
   <div class="payment-card mt-3">
     <span class="section-kicker">LOTE GANADO · Nº {{ auction.display_lot_number }}</span>
     <h1>{{ auction.title }}</h1>
-    <p class="text-secondary">Seleccioná una opción para continuar al sitio oficial de eBROU o Mi Dinero. Al salir, deberás completar la transferencia manualmente con el importe y los datos de cuenta indicados aquí.</p>
+    <p class="text-secondary">Seleccioná una opción para continuar al sitio oficial de eBROU o Prex. Al salir, deberás completar la transferencia manualmente con el importe y los datos de cuenta indicados aquí.</p>
     {% set hammer_total = auction.current_price * (auction.quantity if auction.sale_mode == 'units' else 1) %}
     {% set commission_total = (hammer_total * auction.commission_percent / 100)|round(2) %}
     <dl class="payment-breakdown">

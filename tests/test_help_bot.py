@@ -105,7 +105,7 @@ class HelpBotTest(unittest.TestCase):
         payment_reply, _ = self.ask("¿Cómo pago por transferencia?")
         self.assertIn("001901236", payment_reply)
         self.assertIn("JUAN MARTINEZ", payment_reply)
-        self.assertIn("9102129", payment_reply)
+        self.assertIn("1224579", payment_reply)
 
         notifications_reply, _ = self.ask("¿Puedo recibir un recordatorio?")
         self.assertIn("24 horas antes", notifications_reply)

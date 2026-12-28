@@ -260,7 +260,7 @@ class AuctionCompletionNotificationTest(unittest.TestCase):
         for body in (text, html):
             for detail in (
                 "$U 150.00", "$U 30.00", "$U 180.00",
-                "20.00%", "001901236", "JUAN MARTINEZ", "9102129",
+                "20.00%", "001901236", "JUAN MARTINEZ", "1224579",
                 "comprobante de pago", "WhatsApp", "096 164 645",
                 "https://wa.me/59896164645",
             ):

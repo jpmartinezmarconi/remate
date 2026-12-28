@@ -154,9 +154,9 @@ class PrivateAreaTest(unittest.TestCase):
                     if closed:
                         page = response.get_data(as_text=True)
                         self.assertIn("Transferencia bancaria BROU", page)
-                        self.assertIn("Mi Dinero / Red Pagos", page)
+                        self.assertIn("Cuenta Prex", page)
                         self.assertIn("001901236", page)
-                        self.assertIn("9102129", page)
+                        self.assertIn("1224579", page)
 
     def test_navigation_links_follow_requested_order(self):
         response = self.client.get("/")
@@ -440,7 +440,7 @@ class PrivateAreaTest(unittest.TestCase):
                 Bid(amount=150, auction=first, user_id=winner_id),
                 Bid(amount=200, auction=second, user_id=winner_id),
                 Bid(amount=300, auction=active, user_id=winner_id),
-                AuctionPayment(auction=second, user_id=winner_id, method="mi_dinero", amount=240, status="paid"),
+                AuctionPayment(auction=second, user_id=winner_id, method="prex", amount=240, status="paid"),
             ])
             db.session.commit()
         path = "/area-privada/ventas/exportar"
@@ -515,7 +515,7 @@ class PrivateAreaTest(unittest.TestCase):
             db.session.add_all([
                 Bid(amount=150, auction=unpaid, user_id=winner_id),
                 Bid(amount=200, auction=paid, user_id=winner_id),
-                AuctionPayment(auction=paid, user_id=winner_id, method="mi_dinero",
+                AuctionPayment(auction=paid, user_id=winner_id, method="prex",
                                amount=720, status="paid"),
             ])
             db.session.commit()
@@ -1151,8 +1151,8 @@ class PrivateAreaTest(unittest.TestCase):
             self.assertEqual(previous.current_price, Decimal("150.00"))
             self.assertEqual(relaunch.title, "Artículo relanzado")
             self.assertEqual(relaunch.description, "Nueva descripción del artículo")
-            self.assertEqual(relaunch.starting_price, Decimal("200.00"))
-            self.assertEqual(relaunch.current_price, Decimal("200.00"))
+            self.assertEqual(relaunch.starting_price, Decimal("100.00"))
+            self.assertEqual(relaunch.current_price, Decimal("100.00"))
             self.assertEqual(relaunch.bid_count, 0)
             self.assertEqual(relaunch.photos[0].cloud_url, previous.photos[0].cloud_url)
             self.assertEqual(
@@ -1321,7 +1321,7 @@ class PrivateAreaTest(unittest.TestCase):
             db.session.add_all([bid1, bid2])
             db.session.flush()
             db.session.add_all([
-                AuctionPayment(auction=auction, user_id=user_id, method="mi_dinero", status="paid", amount=540),
+                AuctionPayment(auction=auction, user_id=user_id, method="prex", status="paid", amount=540),
                 AuctionFavorite(auction_id=auction_id, user_id=user_id),
                 AuctionClosingReminder(auction_id=auction_id, user_id=user_id),
                 AuctionCompletionNotification(auction_id=auction_id),
@@ -1367,7 +1367,7 @@ class PrivateAreaTest(unittest.TestCase):
         self.assertIn("Marcar como pendiente", self.client.get("/area-privada/ventas").get_data(as_text=True))
         self.assertIn("Pagado", self.client.get("/cuenta").get_data(as_text=True))
         response = self.client.post(f"/cuenta/subasta/{auction_id}/pagar",
-                                    data={"csrf_token": self.csrf_token(), "method": "mi_dinero"})
+                                    data={"csrf_token": self.csrf_token(), "method": "prex"})
         self.assertEqual(response.status_code, 302)
         with self.app.app_context():
             self.assertEqual(AuctionPayment.query.one().status, "paid")
@@ -1405,7 +1405,7 @@ class PrivateAreaTest(unittest.TestCase):
             auction.closes_at = datetime.now(timezone.utc) - timedelta(minutes=5)
             db.session.add_all([
                 Bid(amount=150, auction=auction, user_id=winner_id),
-                AuctionPayment(auction=auction, user_id=winner_id, method="mi_dinero",
+                AuctionPayment(auction=auction, user_id=winner_id, method="prex",
                                amount=540, status="pending"),
             ])
             db.session.commit()
@@ -1413,7 +1413,7 @@ class PrivateAreaTest(unittest.TestCase):
                          data={"csrf_token": self.csrf_token(), "status": "paid"})
         with self.app.app_context():
             payment = AuctionPayment.query.one()
-            self.assertEqual((payment.method, payment.status), ("mi_dinero", "paid"))
+            self.assertEqual((payment.method, payment.status), ("prex", "paid"))
 
     def test_group_delete_reconfirms_if_lots_change(self):
         self.login()
@@ -1655,6 +1655,44 @@ class PrivateAreaTest(unittest.TestCase):
             self.assertTrue(
                 Auction.query.filter_by(title="Artículo republicado otra vez").one().is_active
             )
+            bulk_auction = Auction.query.filter_by(title="Artículo republicado otra vez").one()
+            bulk_auction.starts_at = now - timedelta(hours=26)
+            bulk_auction.closes_at = now - timedelta(hours=25)
+            original = db.session.get(Auction, auction_id)
+            original.starts_at = now - timedelta(hours=26)
+            original.closes_at = now - timedelta(hours=25)
+            relaunch = db.session.get(Auction, relaunch_id)
+            relaunch.starts_at = now - timedelta(hours=26)
+            relaunch.closes_at = now - timedelta(hours=25)
+            original.lot_number = "UNSOLD-01"
+            relaunch.lot_number = "UNSOLD-02"
+            bulk_auction.lot_number = "UNSOLD-03"
+            db.session.commit()
+            bulk_ids = [auction_id, relaunch.id, bulk_auction.id]
+            group_id = original.group_id
+            original_price = original.starting_price
+            original_quantity = original.quantity
+
+        bulk_response = self.client.post(
+            f"/area-privada/grupos/{group_id}/lotes/republicar",
+            data={
+                "csrf_token": self.csrf_token(),
+                "auction_ids": [str(value) for value in bulk_ids],
+            },
+            follow_redirects=True,
+        )
+        self.assertIn("Se republicaron 3 lotes", bulk_response.get_data(as_text=True))
+        with self.app.app_context():
+            self.assertEqual(Auction.query.filter_by(group_id=group_id).count(), 6)
+            republished = Auction.query.filter(
+                Auction.id.notin_(bulk_ids),
+                Auction.group_id == group_id,
+            ).all()
+            self.assertEqual(len(republished), 3)
+            for auction in republished:
+                self.assertEqual(auction.starting_price, original_price)
+                self.assertGreaterEqual(auction.quantity, 1)
+                self.assertTrue(auction.is_active)
 
     def test_scheduled_auction_can_be_subscribed_to_and_sends_one_email(self):
         self.login()
@@ -2552,7 +2590,7 @@ class PrivateAreaTest(unittest.TestCase):
         self.assertIn(b"Transferencia bancaria", payment_page.data)
         self.assertIn(b"001901236", payment_page.data)
         self.assertIn(b"JUAN MARTINEZ", payment_page.data)
-        self.assertIn(b"9102129", payment_page.data)
+        self.assertIn(b"1224579", payment_page.data)
         self.assertIn(b"$U 540.00", payment_page.data)
         self.assertIn("deberás completar la transferencia", payment_page.get_data(as_text=True))
 
@@ -2578,13 +2616,13 @@ class PrivateAreaTest(unittest.TestCase):
 
         response = self.client.post(
             f"/cuenta/subasta/{auction_id}/pagar",
-            data={"csrf_token": self.csrf_token(), "method": "mi_dinero"},
+            data={"csrf_token": self.csrf_token(), "method": "prex"},
         )
         self.assertEqual(response.status_code, 303)
-        self.assertEqual(response.headers["Location"], "https://webapp.midinero.com.uy/")
+        self.assertEqual(response.headers["Location"], "https://www.prex.com.uy/")
         with self.app.app_context():
             payment = AuctionPayment.query.one()
-            self.assertEqual(payment.method, "mi_dinero")
+            self.assertEqual(payment.method, "prex")
             self.assertEqual(payment.status, "pending")
             self.assertEqual(payment.amount, Decimal("540.00"))
         self.purchase_notification.assert_called_once()
@@ -2595,7 +2633,7 @@ class PrivateAreaTest(unittest.TestCase):
         )
         self.assertNotEqual(response.headers.get("Location"), "https://evil.example/")
         with self.app.app_context():
-            self.assertEqual(AuctionPayment.query.one().method, "mi_dinero")
+            self.assertEqual(AuctionPayment.query.one().method, "prex")
 
         response = self.client.post(
             f"/cuenta/subasta/{auction_id}/pagar", data={"method": "brou_transfer"}
@@ -2608,7 +2646,7 @@ class PrivateAreaTest(unittest.TestCase):
         )
         self.assertEqual(response.status_code, 403)
         with self.app.app_context():
-            self.assertEqual(AuctionPayment.query.one().method, "mi_dinero")
+            self.assertEqual(AuctionPayment.query.one().method, "prex")
 
     def test_profile_is_required_to_bid_and_can_be_completed_from_account(self):
         self.login()

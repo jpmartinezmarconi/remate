@@ -3,15 +3,15 @@ from decimal import Decimal
 
 PAYMENT_METHODS = {
     "brou_transfer": "Transferencia bancaria BROU",
-    "mi_dinero": "Mi Dinero / Red Pagos",
+    "prex": "Cuenta Prex",
 }
 PAYMENT_PORTALS = {
     "brou_transfer": "https://www.ebanking.brou.com.uy/frontend/",
-    "mi_dinero": "https://webapp.midinero.com.uy/",
+    "prex": "https://www.prex.com.uy/",
 }
 PAYMENT_DETAILS = {
     "brou_transfer": "Cuenta BROU Nº 001901236 · Titular: JUAN MARTINEZ.",
-    "mi_dinero": "Cuenta Mi Dinero Red Pagos Nº 9102129.",
+    "prex": "Cuenta Prex Nº 1224579.",
 }
 
 

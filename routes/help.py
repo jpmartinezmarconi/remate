@@ -226,12 +226,13 @@ def _answer(question: str) -> tuple[str, list[dict[str, str]]]:
             "brou",
             "redpagos",
             "mi dinero",
+            "prex",
         )
     ):
         return (
             "Si ganás un lote, desde Mi cuenta podés registrar una transferencia al BROU "
-            "(cuenta Nº 001901236, JUAN MARTINEZ) o a Mi Dinero Red Pagos "
-            "(cuenta Nº 9102129). El pago queda pendiente hasta confirmar su recepción.",
+            "(cuenta Nº 001901236, JUAN MARTINEZ) o a la cuenta Prex "
+            "Nº 1224579. El pago queda pendiente hasta confirmar su recepción.",
             [
                 {"label": "Ingresar", "url": url_for("auth.login")},
                 {"label": "Contactar por correo", "url": f"mailto:{email}"},
