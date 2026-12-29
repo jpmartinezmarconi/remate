@@ -108,9 +108,9 @@ def _image_content_type(data: bytes) -> str | None:
     return None
 
 
-def _uploaded_photos() -> list[AuctionImage] | None:
+def _uploaded_photos(field: str = "photos") -> list[AuctionImage] | None:
     pending = []
-    for uploaded in request.files.getlist("photos"):
+    for uploaded in request.files.getlist(field):
         if not uploaded.filename:
             continue
         data = uploaded.stream.read(MAX_IMAGE_SIZE + 1)
@@ -1340,6 +1340,16 @@ def relaunch_group_auctions(group_id: int):
             return redirect(url_for("private_area.dashboard"))
         quantities[auction.id] = quantity
 
+    new_photos = {}
+    for auction in auctions:
+        photos = _uploaded_photos(f"photos_{auction.id}")
+        if photos is None:
+            discard_uploaded_photos(
+                [photo for uploaded in new_photos.values() for photo in uploaded]
+            )
+            return redirect(url_for("private_area.dashboard"))
+        new_photos[auction.id] = photos
+
     relaunches = []
     for auction in auctions:
         copied_photos = [
@@ -1369,7 +1379,7 @@ def relaunch_group_auctions(group_id: int):
             featured_on_home=False,
             starts_at=now_utc,
             closes_at=_closing_datetime(closing_dates[auction.id]),
-            photos=copied_photos,
+            photos=copied_photos + new_photos[auction.id],
         )
         db.session.add(relaunch)
         relaunches.append(relaunch)

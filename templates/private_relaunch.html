@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_camera.html" import camera_input %}
 {% block title %}Republicar lotes · Área privada{% endblock %}
 {% block content %}
 <section class="container private-page">
@@ -12,13 +13,13 @@
   </div>
 
   <section class="private-panel">
-    <form method="post" action="{{ url_for('private_area.relaunch_group_auctions', group_id=group.id) }}">
+    <form method="post" action="{{ url_for('private_area.relaunch_group_auctions', group_id=group.id) }}" enctype="multipart/form-data">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <input type="hidden" name="confirm" value="1">
       <div class="table-responsive">
         <table class="table align-middle">
           <thead>
-            <tr><th>Lote</th><th>Artículo</th><th>Precio base</th><th>Cantidad</th><th>Plazo y cierre</th></tr>
+            <tr><th>Lote</th><th>Artículo</th><th>Precio base</th><th>Cantidad</th><th>Plazo y cierre</th><th>Fotos nuevas (opcional)</th></tr>
           </thead>
           <tbody>
             {% for auction in auctions %}
@@ -39,6 +40,11 @@
                     {% endfor %}
                   </select>
                 </td>
+                <td>
+                  <input class="form-control" name="photos_{{ auction.id }}" type="file" accept="image/jpeg,image/png,image/gif,image/webp" aria-label="Fotos nuevas del lote {{ auction.display_lot_number }}" multiple>
+                  {{ camera_input("photos_%d"|format(auction.id), "camera-%d"|format(auction.id)) }}
+                  <small class="text-secondary">Las actuales se copian solas.</small>
+                </td>
               </tr>
             {% endfor %}
           </tbody>
@@ -48,4 +54,7 @@
     </form>
   </section>
 </section>
+{% endblock %}
+{% block scripts %}
+<script src="{{ url_for('static', filename='camera-photos.js') }}"></script>
 {% endblock %}

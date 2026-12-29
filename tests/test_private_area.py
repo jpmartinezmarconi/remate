@@ -1823,6 +1823,37 @@ class PrivateAreaTest(unittest.TestCase):
             self.assertEqual(Auction.query.count(), 3)
             self.assertEqual(Auction.query.order_by(Auction.id.desc()).first().quantity, 7)
 
+    def test_bulk_relaunch_adds_new_photos_after_the_copied_ones(self):
+        self.login()
+        png = b"\x89PNG\r\n\x1a\nfoto"
+        self.create_lot("FOTO-01", photos=[(BytesIO(png), "original.png")])
+        now = datetime.now(timezone.utc).replace(tzinfo=None)
+        with self.app.app_context():
+            auction = Auction.query.one()
+            auction.starts_at = now - timedelta(days=2)
+            auction.closes_at = now - timedelta(days=1)
+            db.session.commit()
+            auction_id, group_id = auction.id, auction.group_id
+
+        closes_on = (datetime.now(ZoneInfo("America/Montevideo")).date() + timedelta(days=2)).isoformat()
+        self.client.post(
+            f"/area-privada/grupos/{group_id}/lotes/republicar",
+            data={
+                "csrf_token": self.csrf_token(),
+                "auction_ids": str(auction_id),
+                "confirm": "1",
+                f"closes_on_{auction_id}": closes_on,
+                f"photos_{auction_id}": [(BytesIO(png), "camara.jpg")],
+            },
+            content_type="multipart/form-data",
+        )
+        with self.app.app_context():
+            relaunched = Auction.query.filter(Auction.id != auction_id).one()
+            self.assertEqual(
+                [photo.filename for photo in sorted(relaunched.photos, key=lambda photo: photo.id)],
+                ["original.png", "camara.jpg"],
+            )
+
     def test_private_panel_search_matches_number_and_words_ignoring_accents(self):
         self.login()
         self.create_lot("LOTE-77", title="Lámpara antigua", description="Bronce macizo")

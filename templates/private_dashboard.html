@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_camera.html" import camera_input %}
 {% block title %}Gestión de subastas · Área privada{% endblock %}
 {% block content %}
 <section class="container private-page">
@@ -124,6 +125,7 @@
         <label class="form-label" for="photos">Fotos del artículo</label>
         <input class="form-control" id="photos" name="photos" type="file" accept="image/jpeg,image/png,image/gif,image/webp" multiple>
         <div class="form-text">JPG, PNG, GIF o WebP; sin límite de cantidad.</div>
+        {{ camera_input("photos", "camera-photos") }}
       </div>
       <div class="col-12">
         <label class="form-label" for="description">Descripción</label>
@@ -231,6 +233,7 @@
 </section>
 {% endblock %}
 {% block scripts %}
+<script src="{{ url_for('static', filename='camera-photos.js') }}"></script>
 <script>
   const startNow = document.getElementById("start-now");
   const startScheduled = document.getElementById("start-scheduled");

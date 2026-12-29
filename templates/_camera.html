@@ -1,0 +1,7 @@
+{% macro camera_input(name, id) %}
+<div class="mt-2">
+  <label class="form-label" for="{{ id }}">📷 Sacar foto con la cámara</label>
+  <input class="form-control" id="{{ id }}" name="{{ name }}" type="file" accept="image/jpeg,image/png" capture="environment" data-camera>
+  <div class="form-text" aria-live="polite">Podés sacar varias, una después de otra.</div>
+</div>
+{% endmacro %}
