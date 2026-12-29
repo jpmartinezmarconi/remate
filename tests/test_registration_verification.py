@@ -14,6 +14,7 @@ from app import create_app
 from app.database import db
 from models.auction import Auction
 from models.auction_group import AuctionGroup
+from models.auction_payment import AuctionPayment
 from models.bid import Bid
 from models.user import User
 
@@ -298,6 +299,113 @@ class RegistrationVerificationTest(unittest.TestCase):
             self.assertTrue(user.identity_approved)
             self.assertFalse(user.identity_denied)
 
+    def test_administrator_can_block_and_restore_an_approved_customer(self):
+        now = datetime.now(timezone.utc)
+        with self.app.app_context():
+            customer = User(
+                username="cliente", full_name="Cliente", email="cliente@example.test",
+                phone="099123456", shipping_address="Calle 123",
+                city="Montevideo", postal_code="11100",
+            )
+            customer.set_password("password123")
+            other_customer = User(username="otro", email="otro@example.test")
+            other_customer.set_password("password123")
+            group = AuctionGroup(name="Prueba de bloqueo")
+            active = Auction(
+                title="Lote activo", description="Descripción", sales_group=group,
+                starting_price=100, starts_at=now - timedelta(hours=1),
+                closes_at=now + timedelta(hours=1),
+            )
+            closed = Auction(
+                title="Lote ganado", description="Descripción", sales_group=group,
+                starting_price=100, starts_at=now - timedelta(days=2),
+                closes_at=now - timedelta(days=1),
+            )
+            db.session.add_all([customer, other_customer, active, closed, Bid(amount=100, auction=closed, bidder=customer)])
+            db.session.commit()
+            user_id, other_id, active_id, closed_id = customer.id, other_customer.id, active.id, closed.id
+
+        block_url = f"/area-privada/clientes/{user_id}/bloquear-compras"
+        unblock_url = f"/area-privada/clientes/{user_id}/habilitar-compras"
+        self.assertIn("/area-privada", self.client.post(
+            block_url, data={"csrf_token": self.csrf(), "reason": "motivo"}
+        ).location)
+        self.client.post("/area-privada", data={
+            "csrf_token": self.csrf(), "password": "private-test-password",
+        })
+        self.assertEqual(self.client.post(block_url, data={"reason": "motivo"}).status_code, 400)
+        for invalid in ("  ", "x" * 1001, "x\x00y"):
+            response = self.client.post(block_url, data={
+                "csrf_token": self.csrf(), "reason": invalid,
+            }, follow_redirects=True)
+            self.assertIn("Ingresá un motivo", response.get_data(as_text=True))
+        with self.app.app_context():
+            self.assertIsNone(db.session.get(User, user_id).purchase_block_reason)
+
+        customer_client = self.app.test_client()
+        customer_client.get("/auth/ingresar")
+        with customer_client.session_transaction() as session:
+            customer_token = session["csrf_token"]
+        customer_client.post("/auth/ingresar", data={
+            "csrf_token": customer_token, "identity": "cliente", "password": "password123",
+        })
+        customer_client.get("/cuenta")
+        with customer_client.session_transaction() as session:
+            customer_token = session["csrf_token"]
+
+        reason = "Revisión pendiente <script>alert(1)</script>"
+        self.client.post(block_url, data={"csrf_token": self.csrf(), "reason": reason})
+        admin_page = self.client.get("/area-privada/clientes").get_data(as_text=True)
+        self.assertIn("Compras bloqueadas", admin_page)
+        self.assertIn("Habilitar compras", admin_page)
+        with self.app.app_context():
+            self.assertIsNone(db.session.get(User, other_id).purchase_block_reason)
+        page = customer_client.get("/cuenta").get_data(as_text=True)
+        self.assertIn("Tus ofertas y compras están bloqueadas", page)
+        self.assertIn("Revisión pendiente &lt;script&gt;alert(1)&lt;/script&gt;", page)
+        self.assertNotIn(reason, page)
+        self.assertEqual(customer_client.post(f"/subasta/{active_id}/ofertar", data={
+            "csrf_token": customer_token, "amount": "100",
+        }).location, "/cuenta")
+        payment_url = f"/cuenta/subasta/{closed_id}/pagar"
+        self.assertEqual(customer_client.get(payment_url).location, "/cuenta")
+        self.assertEqual(customer_client.post(payment_url, data={
+            "csrf_token": customer_token, "method": "brou_transfer",
+        }).location, "/cuenta")
+        with self.app.app_context():
+            self.assertEqual(Bid.query.count(), 1)
+            self.assertEqual(AuctionPayment.query.count(), 0)
+
+        customer_client.post("/auth/salir", data={"csrf_token": customer_token})
+        customer_client.get("/auth/ingresar")
+        with customer_client.session_transaction() as session:
+            customer_token = session["csrf_token"]
+        login = customer_client.post("/auth/ingresar?next=/subastas-activas", data={
+            "csrf_token": customer_token, "identity": "cliente", "password": "password123",
+        })
+        self.assertEqual(login.location, "/cuenta")
+        self.assertIn("Revisión pendiente", customer_client.get(login.location).get_data(as_text=True))
+        with customer_client.session_transaction() as session:
+            customer_token = session["csrf_token"]
+
+        self.client.post(block_url, data={"csrf_token": self.csrf(), "reason": "Motivo actualizado"})
+        self.assertIn("Motivo actualizado", customer_client.get("/cuenta").get_data(as_text=True))
+        self.assertEqual(self.client.post(unblock_url).status_code, 400)
+        self.client.post(unblock_url, data={"csrf_token": self.csrf()})
+        with patch("routes.auction.send_business_notification"):
+            customer_client.post(f"/subasta/{active_id}/ofertar", data={
+                "csrf_token": customer_token, "amount": "100",
+            })
+        with patch("routes.account.send_business_notification"):
+            payment = customer_client.post(payment_url, data={
+                "csrf_token": customer_token, "method": "brou_transfer",
+            })
+        self.assertEqual(payment.status_code, 303)
+        with self.app.app_context():
+            self.assertIsNone(db.session.get(User, user_id).purchase_block_reason)
+            self.assertEqual(Bid.query.count(), 2)
+            self.assertEqual(AuctionPayment.query.count(), 1)
+
     def test_migration_preserves_existing_customers(self):
         migration = importlib.import_module(
             "MiProyecto.migrations.versions.8d4a9f6c2b71_verify_customer_identity"
@@ -331,6 +439,22 @@ class RegistrationVerificationTest(unittest.TestCase):
                 'SELECT identity_approved, identity_denied FROM "user" ORDER BY id'
             )).all()
         self.assertEqual(rows, [(1, 0), (0, 0)])
+
+    def test_purchase_block_migration_preserves_existing_accounts(self):
+        migration = importlib.import_module(
+            "MiProyecto.migrations.versions.51b72fa4c980_customer_purchase_block"
+        )
+        engine = create_engine("sqlite://")
+        self.addCleanup(engine.dispose)
+        with engine.begin() as connection:
+            connection.execute(text('CREATE TABLE "user" (id INTEGER PRIMARY KEY)'))
+            connection.execute(text('INSERT INTO "user" VALUES (1)'))
+            with Operations.context(MigrationContext.configure(connection)):
+                migration.upgrade()
+            reason = connection.execute(text(
+                'SELECT purchase_block_reason FROM "user" WHERE id = 1'
+            )).scalar_one_or_none()
+        self.assertIsNone(reason)
 
 
 if __name__ == "__main__":

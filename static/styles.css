@@ -186,6 +186,7 @@ main { min-height: 55vh; }
   backdrop-filter: blur(18px) saturate(150%);
 }
 .telegram-copy { max-width: 620px; }
+.purchase-block-reason { white-space: pre-line; }
 .whatsapp-contact-card { margin-top: 1rem; }
 .telegram-kicker { color: var(--rm-blue); font-size: .65rem; font-weight: 900; letter-spacing: .15em; }
 .telegram-copy h2 { margin: .45rem 0; color: var(--rm-ink); font-size: clamp(1.3rem, 3vw, 1.8rem); font-weight: 850; }

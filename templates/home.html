@@ -125,7 +125,7 @@
     <aside class="col-lg-4">
       {% if current_user %}
         <section class="side-card account-card">
-          <div class="side-card-heading"><span class="account-avatar" aria-hidden="true">♙</span><div><h2>¡Hola, {{ current_user.username }}!</h2><p>Ya podés participar en los remates.</p></div></div>
+          <div class="side-card-heading"><span class="account-avatar" aria-hidden="true">♙</span><div><h2>¡Hola, {{ current_user.username }}!</h2><p>{% if current_user.purchase_block_reason is not none %}Tus ofertas y compras están bloqueadas. Consultá el motivo en Mi cuenta.{% elif not current_user.identity_approved %}Tu identidad está pendiente de aprobación.{% else %}Ya podés participar en los remates.{% endif %}</p></div></div>
           <a class="btn btn-auction w-100" href="#articulos">Explorar artículos</a>
         </section>
       {% else %}

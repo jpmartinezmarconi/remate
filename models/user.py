@@ -19,6 +19,7 @@ class User(db.Model):
     email_verified = db.Column(db.Boolean, nullable=False, default=True)
     identity_approved = db.Column(db.Boolean, nullable=False, default=True)
     identity_denied = db.Column(db.Boolean, nullable=False, default=False, server_default=db.false())
+    purchase_block_reason = db.Column(db.String(1000), nullable=True)
     verification_email_sent_at = db.Column(db.DateTime(timezone=True), nullable=True)
     email_verification_nonce = db.Column(db.String(64), nullable=True)
     telegram_chat_id = db.Column(db.String(64), nullable=True)

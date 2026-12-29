@@ -239,7 +239,11 @@ def login():
             session["user_id"] = user.id
             session.permanent = True
             flash(f"¡Qué bueno verte, {user.username}!", "success")
-            return redirect(_safe_next_url() or url_for("auction.home"))
+            return redirect(
+                url_for("account.dashboard")
+                if user.purchase_block_reason is not None
+                else _safe_next_url() or url_for("auction.home")
+            )
     return render_template("login.html")
 
 

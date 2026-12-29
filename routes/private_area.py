@@ -666,6 +666,37 @@ def deny_customer_identity(user_id: int):
     return redirect(url_for("private_area.registered_customers"))
 
 
+@private_area_bp.post("/clientes/<int:user_id>/bloquear-compras")
+@private_area_required
+@csrf_protect
+def block_customer_purchases(user_id: int):
+    user = db.get_or_404(User, user_id)
+    reason = request.form.get("reason", "").strip()
+    if not reason or len(reason) > 1000 or "\x00" in reason:
+        flash("Ingresá un motivo de 1 a 1000 caracteres, sin caracteres nulos.", "danger")
+    elif not user.identity_approved:
+        flash("Solo se pueden bloquear compras de clientes con identidad aprobada.", "warning")
+    else:
+        user.purchase_block_reason = reason
+        db.session.commit()
+        flash("Las compras del cliente están bloqueadas y el motivo se mostrará en su cuenta.", "success")
+    return redirect(url_for("private_area.registered_customers"))
+
+
+@private_area_bp.post("/clientes/<int:user_id>/habilitar-compras")
+@private_area_required
+@csrf_protect
+def unblock_customer_purchases(user_id: int):
+    user = db.get_or_404(User, user_id)
+    if user.purchase_block_reason is None:
+        flash("Las compras de este cliente no tienen un bloqueo administrativo.", "info")
+    else:
+        user.purchase_block_reason = None
+        db.session.commit()
+        flash("Se quitó el bloqueo administrativo de compras del cliente.", "success")
+    return redirect(url_for("private_area.registered_customers"))
+
+
 @private_area_bp.post("/lotes")
 @private_area_required
 @csrf_protect

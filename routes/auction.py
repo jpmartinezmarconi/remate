@@ -400,6 +400,10 @@ def toggle_auction_reminder(auction_id: int):
 @login_required
 @csrf_protect
 def place_bid(auction_id: int):
+    db.session.refresh(g.current_user, with_for_update=True)
+    if g.current_user.purchase_block_reason is not None:
+        flash("Tus ofertas y compras están bloqueadas. Consultá el motivo en tu cuenta.", "warning")
+        return redirect(url_for("account.dashboard"))
     if not g.current_user.identity_approved:
         flash("Enviá tu documento por WhatsApp y esperá su aprobación antes de ofertar.", "warning")
         return redirect(url_for("account.dashboard"))

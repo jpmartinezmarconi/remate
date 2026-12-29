@@ -6,6 +6,12 @@
     <div><span class="section-kicker">TU CUENTA</span><h1>Hola, {{ user.full_name or user.username }}</h1><p>Administrá tus datos, tus subastas y los pagos pendientes.</p></div>
   </div>
 
+  {% if user.purchase_block_reason is not none %}
+    <div class="alert alert-danger" role="alert">
+      <strong>Tus ofertas y compras están bloqueadas.</strong>
+      <p class="mb-0 purchase-block-reason">Motivo: {{ user.purchase_block_reason }}</p>
+    </div>
+  {% endif %}
   {% if not user.profile_complete %}
     <div class="alert alert-warning">Completá todos tus datos para poder ofertar y pagar lotes.</div>
   {% endif %}

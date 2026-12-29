@@ -52,7 +52,7 @@
       <div class="table-responsive">
         <table class="table align-middle">
           <thead><tr>
-            <th>Nombre completo</th><th>Usuario</th><th>Correo electrónico</th>
+            <th>Nombre completo</th><th>Usuario</th><th>Acceso a compras</th><th>Correo electrónico</th>
             <th>Teléfono</th><th>Dirección</th><th>Ciudad</th><th>Código postal</th><th>Registrado</th><th>Verificación</th>
           </tr></thead>
           <tbody>
@@ -60,6 +60,29 @@
               <tr>
                 <td>{{ user.full_name or "—" }}</td>
                 <td>{{ user.username }}</td>
+                <td>
+                  {% if user.identity_approved %}
+                    {% if user.purchase_block_reason is not none %}
+                      <strong>Compras bloqueadas</strong>
+                    {% else %}
+                      <strong>Sin bloqueo administrativo</strong>
+                    {% endif %}
+                    <form method="post" action="{{ url_for('private_area.block_customer_purchases', user_id=user.id) }}" class="mt-2">
+                      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                      <label class="form-label" for="block-reason-{{ user.id }}">Motivo visible para el cliente</label>
+                      <textarea class="form-control" id="block-reason-{{ user.id }}" name="reason" maxlength="1000" rows="2" required>{{ user.purchase_block_reason or '' }}</textarea>
+                      <button class="btn btn-sm btn-outline-danger mt-2" type="submit">{{ 'Actualizar motivo' if user.purchase_block_reason is not none else 'Bloquear compras' }}</button>
+                    </form>
+                    {% if user.purchase_block_reason is not none %}
+                      <form method="post" action="{{ url_for('private_area.unblock_customer_purchases', user_id=user.id) }}" class="mt-2">
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                        <button class="btn btn-sm btn-auction" type="submit">Habilitar compras</button>
+                      </form>
+                    {% endif %}
+                  {% else %}
+                    Identidad aún no aprobada
+                  {% endif %}
+                </td>
                 <td><a href="mailto:{{ user.email }}">{{ user.email }}</a></td>
                 <td>{{ user.phone or "—" }}</td>
                 <td>{{ user.shipping_address or "—" }}</td>
