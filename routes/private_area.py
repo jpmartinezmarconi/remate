@@ -297,7 +297,10 @@ def dashboard():
         listed_groups=listed_groups,
         search=search,
         pending_verification_count=User.query.filter(
-            or_(User.email_verified.is_(False), User.identity_approved.is_(False))
+            or_(
+                User.email_verified.is_(False),
+                db.and_(User.identity_approved.is_(False), User.identity_denied.is_(False)),
+            )
         ).count(),
         min_start_time=(
             (datetime.now(timezone.utc) + timedelta(minutes=1))
@@ -608,7 +611,8 @@ def send_winner_test_email():
 def registered_customers():
     users = User.query.order_by(User.created_at.desc(), User.id.desc()).all()
     pending_users = [
-        user for user in users if not user.email_verified or not user.identity_approved
+        user for user in users
+        if not user.email_verified or (not user.identity_approved and not user.identity_denied)
     ]
     return render_template("private_customers.html", users=users, pending_users=pending_users)
 
@@ -620,10 +624,45 @@ def approve_customer_identity(user_id: int):
     user = db.get_or_404(User, user_id)
     if not user.email_verified:
         flash("El cliente debe confirmar su correo antes de aprobar su identidad.", "warning")
+    elif user.identity_denied:
+        flash("El cliente debe solicitar una nueva revisión antes de aprobar su identidad.", "warning")
     elif not user.identity_approved:
-        user.identity_approved = True
+        result = db.session.execute(
+            db.update(User).where(
+                User.id == user_id,
+                User.email_verified.is_(True),
+                User.identity_approved.is_(False),
+                User.identity_denied.is_(False),
+            ).values(identity_approved=True)
+        )
+        if result.rowcount:
+            db.session.commit()
+            flash("Identidad aprobada. El cliente ya puede ofertar.", "success")
+        else:
+            db.session.rollback()
+            flash("El estado de la verificación cambió. Revisalo nuevamente.", "warning")
+    return redirect(url_for("private_area.registered_customers"))
+
+
+@private_area_bp.post("/clientes/<int:user_id>/denegar-identidad")
+@private_area_required
+@csrf_protect
+def deny_customer_identity(user_id: int):
+    db.get_or_404(User, user_id)
+    result = db.session.execute(
+        db.update(User).where(
+            User.id == user_id,
+            User.email_verified.is_(True),
+            User.identity_approved.is_(False),
+            User.identity_denied.is_(False),
+        ).values(identity_denied=True)
+    )
+    if result.rowcount:
         db.session.commit()
-        flash("Identidad aprobada. El cliente ya puede ofertar.", "success")
+        flash("Verificación denegada. El cliente puede solicitar una nueva revisión.", "success")
+    else:
+        db.session.rollback()
+        flash("No se puede denegar esta verificación. Revisá su estado.", "warning")
     return redirect(url_for("private_area.registered_customers"))
 
 

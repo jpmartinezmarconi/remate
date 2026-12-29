@@ -169,6 +169,27 @@ def dashboard():
     )
 
 
+@account_bp.post("/identidad/solicitar-revision")
+@login_required
+@csrf_protect
+def request_identity_review():
+    result = db.session.execute(
+        db.update(User).where(
+            User.id == g.current_user.id,
+            User.email_verified.is_(True),
+            User.identity_approved.is_(False),
+            User.identity_denied.is_(True),
+        ).values(identity_denied=False)
+    )
+    if result.rowcount:
+        db.session.commit()
+        flash("Solicitaste una nueva revisión. Recordá enviar tu documento por WhatsApp.", "success")
+    else:
+        db.session.rollback()
+        flash("No hay una verificación denegada para volver a solicitar.", "warning")
+    return redirect(url_for("account.dashboard"))
+
+
 @account_bp.post("/perfil")
 @login_required
 @csrf_protect

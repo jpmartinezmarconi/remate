@@ -233,6 +233,71 @@ class RegistrationVerificationTest(unittest.TestCase):
         page = self.client.get("/area-privada/clientes").get_data(as_text=True)
         self.assertIn("No hay verificaciones pendientes", page)
 
+    @patch("routes.auth.smtplib.SMTP")
+    def test_denial_and_retry_require_review_before_approval(self, smtp):
+        self.register()
+        path = self.verification_path(smtp)
+        self.client.get(path)
+        self.client.post(path, data={"csrf_token": self.csrf()})
+        with self.app.app_context():
+            user_id = User.query.one().id
+        deny_path = f"/area-privada/clientes/{user_id}/denegar-identidad"
+        self.assertIn("/area-privada", self.client.post(
+            deny_path, data={"csrf_token": self.csrf()}
+        ).location)
+        self.client.post("/area-privada", data={
+            "csrf_token": self.csrf(), "password": "private-test-password",
+        })
+        self.assertEqual(self.client.post(deny_path).status_code, 400)
+        page = self.client.get("/area-privada/clientes").get_data(as_text=True)
+        self.assertIn("Denegar identidad", page)
+        self.client.post(deny_path, data={"csrf_token": self.csrf()})
+        with self.app.app_context():
+            user = db.session.get(User, user_id)
+            self.assertTrue(user.identity_denied)
+            self.assertFalse(user.identity_approved)
+        page = self.client.get("/area-privada/clientes").get_data(as_text=True)
+        self.assertIn("Denegada · espera nueva solicitud", page)
+        self.assertIn("No hay verificaciones pendientes", page)
+        self.assertIn("Verificaciones pendientes (0)", self.client.get("/area-privada/panel").get_data(as_text=True))
+        denied_approval = self.client.post(
+            f"/area-privada/clientes/{user_id}/aprobar-identidad",
+            data={"csrf_token": self.csrf()}, follow_redirects=True,
+        )
+        self.assertIn("debe solicitar una nueva revisión", denied_approval.get_data(as_text=True))
+
+        customer = self.app.test_client()
+        customer.get("/auth/ingresar")
+        with customer.session_transaction() as session:
+            token = session["csrf_token"]
+        customer.post("/auth/ingresar", data={
+            "csrf_token": token, "identity": "cliente", "password": "password123",
+        })
+        account = customer.get("/cuenta").get_data(as_text=True)
+        self.assertIn("Tu verificación de identidad fue denegada", account)
+        with customer.session_transaction() as session:
+            token = session["csrf_token"]
+        self.assertEqual(customer.post("/cuenta/identidad/solicitar-revision").status_code, 400)
+        self.assertEqual(customer.post("/subasta/1/ofertar", data={
+            "csrf_token": token, "amount": "100",
+        }).location, "/cuenta")
+        self.assertEqual(customer.post("/cuenta/subasta/1/pagar", data={
+            "csrf_token": token,
+        }).location, "/cuenta")
+        response = customer.post("/cuenta/identidad/solicitar-revision", data={
+            "csrf_token": token,
+        }, follow_redirects=True)
+        self.assertIn("Solicitaste una nueva revisión", response.get_data(as_text=True))
+        self.assertIn("Verificaciones pendientes (1)", self.client.get("/area-privada/panel").get_data(as_text=True))
+        self.client.post(f"/area-privada/clientes/{user_id}/aprobar-identidad", data={
+            "csrf_token": self.csrf(),
+        })
+        self.client.post(deny_path, data={"csrf_token": self.csrf()})
+        with self.app.app_context():
+            user = db.session.get(User, user_id)
+            self.assertTrue(user.identity_approved)
+            self.assertFalse(user.identity_denied)
+
     def test_migration_preserves_existing_customers(self):
         migration = importlib.import_module(
             "MiProyecto.migrations.versions.8d4a9f6c2b71_verify_customer_identity"
@@ -248,6 +313,24 @@ class RegistrationVerificationTest(unittest.TestCase):
                 'SELECT email_verified, identity_approved FROM "user" WHERE id = 1'
             )).one()
         self.assertEqual(row, (1, 1))
+
+    def test_denial_migration_preserves_existing_verification_states(self):
+        migration = importlib.import_module(
+            "MiProyecto.migrations.versions.0f72e4b918ca_identity_denial"
+        )
+        engine = create_engine("sqlite://")
+        self.addCleanup(engine.dispose)
+        with engine.begin() as connection:
+            connection.execute(text(
+                'CREATE TABLE "user" (id INTEGER PRIMARY KEY, identity_approved BOOLEAN NOT NULL)'
+            ))
+            connection.execute(text('INSERT INTO "user" VALUES (1, 1), (2, 0)'))
+            with Operations.context(MigrationContext.configure(connection)):
+                migration.upgrade()
+            rows = connection.execute(text(
+                'SELECT identity_approved, identity_denied FROM "user" ORDER BY id'
+            )).all()
+        self.assertEqual(rows, [(1, 0), (0, 0)])
 
 
 if __name__ == "__main__":

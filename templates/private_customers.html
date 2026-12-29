@@ -26,12 +26,16 @@
         <h3 class="h5">{{ user.full_name or user.username }} · {{ user.username }}</h3>
         <p class="mb-2"><a href="mailto:{{ user.email }}">{{ user.email }}</a> · {{ user.phone or "Sin teléfono" }}</p>
         {% if not user.email_verified %}
-          <p class="mb-0">Correo pendiente de confirmación por el cliente{% if not user.identity_approved %}; identidad pendiente{% endif %}.</p>
+          <p class="mb-0">Correo pendiente de confirmación por el cliente{% if user.identity_denied %}; identidad denegada{% elif not user.identity_approved %}; identidad pendiente{% endif %}.</p>
         {% elif not user.identity_approved %}
           <p class="mb-2">Correo confirmado · Documento pendiente de revisión.</p>
           <form method="post" action="{{ url_for('private_area.approve_customer_identity', user_id=user.id) }}" onsubmit="return confirm('¿Revisaste la foto del documento recibida por WhatsApp y corresponde a este cliente?')">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <button class="btn btn-sm btn-auction" type="submit">Aprobar identidad</button>
+          </form>
+          <form method="post" action="{{ url_for('private_area.deny_customer_identity', user_id=user.id) }}" class="mt-2" onsubmit="return confirm('¿Denegar esta verificación? El cliente podrá solicitar una nueva revisión.')">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button class="btn btn-sm btn-outline-danger" type="submit">Denegar identidad</button>
           </form>
         {% endif %}
       </article>
@@ -67,11 +71,17 @@
                     Correo pendiente
                   {% elif user.identity_approved %}
                     Aprobada
+                  {% elif user.identity_denied %}
+                    Denegada · espera nueva solicitud
                   {% else %}
                     <span>Documento pendiente</span>
                     <form method="post" action="{{ url_for('private_area.approve_customer_identity', user_id=user.id) }}" onsubmit="return confirm('¿Revisaste la foto del documento recibida por WhatsApp y corresponde a este cliente?')">
                       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                       <button class="btn btn-sm btn-auction" type="submit">Aprobar identidad</button>
+                    </form>
+                    <form method="post" action="{{ url_for('private_area.deny_customer_identity', user_id=user.id) }}" class="mt-2" onsubmit="return confirm('¿Denegar esta verificación? El cliente podrá solicitar una nueva revisión.')">
+                      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                      <button class="btn btn-sm btn-outline-danger" type="submit">Denegar identidad</button>
                     </form>
                   {% endif %}
                 </td>

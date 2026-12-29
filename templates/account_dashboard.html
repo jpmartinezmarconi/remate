@@ -11,9 +11,18 @@
   {% endif %}
   {% if not user.identity_approved %}
     <div class="alert alert-warning">
-      Para ofertar y comprar, enviá una foto de tu documento por WhatsApp y esperá la revisión del administrador.
-      Adjuntá la foto y enviá el mensaje manualmente.
-      <a href="{{ whatsapp_identity_url }}" target="_blank" rel="noopener noreferrer">Abrir WhatsApp</a>.
+      {% if user.identity_denied %}
+        <p>Tu verificación de identidad fue denegada. Volvé a enviar la foto de tu documento por WhatsApp y solicitá una nueva revisión. No podrás ofertar ni comprar hasta que sea aprobada.</p>
+        <a href="{{ whatsapp_identity_url }}" target="_blank" rel="noopener noreferrer">Abrir WhatsApp</a>.
+        <form method="post" action="{{ url_for('account.request_identity_review') }}" class="mt-2">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <button class="btn btn-sm btn-auction" type="submit">Ya envié mi documento: solicitar nueva revisión</button>
+        </form>
+      {% else %}
+        Para ofertar y comprar, enviá una foto de tu documento por WhatsApp y esperá la revisión del administrador.
+        Adjuntá la foto y enviá el mensaje manualmente.
+        <a href="{{ whatsapp_identity_url }}" target="_blank" rel="noopener noreferrer">Abrir WhatsApp</a>.
+      {% endif %}
     </div>
   {% endif %}
 
