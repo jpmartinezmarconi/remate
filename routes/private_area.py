@@ -51,6 +51,7 @@ from .account import _winning_amount
 private_area_bp = Blueprint("private_area", __name__, url_prefix="/area-privada")
 MAX_IMAGE_SIZE = 8 * 1024 * 1024
 MAX_PRICE = Decimal("9999999999.99")
+MAX_AUCTION_DURATION = timedelta(days=30)
 URUGUAY_TZ = ZoneInfo("America/Montevideo")
 ALLOWED_IMAGE_TYPES = {
     "jpeg": "image/jpeg",
@@ -592,6 +593,9 @@ def create_auction():
         if starts_at <= now or closes_at <= starts_at:
             flash("El inicio debe ser futuro y la finalización posterior al inicio.", "danger")
             return redirect(url_for("private_area.dashboard"))
+        if closes_at - starts_at > MAX_AUCTION_DURATION:
+            flash("La duración no puede superar los 30 días.", "danger")
+            return redirect(url_for("private_area.dashboard"))
     elif start_mode == "now":
         starts_at = now
     elif start_mode == "scheduled":
@@ -617,8 +621,8 @@ def create_auction():
             flash("Ingresá una fecha de cierre válida.", "danger")
             return redirect(url_for("private_area.dashboard"))
         duration = closes_at - starts_at
-        if duration < timedelta(hours=1) or duration > timedelta(hours=168):
-            flash("La duración debe estar entre 1 y 168 horas (máximo 7 días).", "danger")
+        if duration < timedelta(hours=1) or duration > MAX_AUCTION_DURATION:
+            flash("La duración debe estar entre 1 hora y 30 días.", "danger")
             return redirect(url_for("private_area.dashboard"))
 
     duplicate_lot = Auction.query.filter_by(
@@ -784,8 +788,8 @@ def edit_auction(auction_id: int):
             flash("Ingresá una fecha de cierre válida.", "danger")
             return redirect(url_for("private_area.edit_auction", auction_id=auction.id))
         duration = closes_at_utc - starts_at_utc
-        if duration < timedelta(hours=1) or duration > timedelta(hours=168):
-            flash("La duración debe estar entre 1 y 168 horas (máximo 7 días).", "danger")
+        if duration < timedelta(hours=1) or duration > MAX_AUCTION_DURATION:
+            flash("La duración debe estar entre 1 hora y 30 días.", "danger")
             return redirect(url_for("private_area.edit_auction", auction_id=auction.id))
 
         duplicate_lots = Auction.query.filter(
@@ -950,8 +954,11 @@ def edit_auction(auction_id: int):
         if auction.is_in_person and duration <= timedelta(0):
             flash("La finalización debe ser posterior al inicio.", "danger")
             return redirect(url_for("private_area.edit_auction", auction_id=auction.id))
-        if not auction.is_in_person and (duration < timedelta(hours=1) or duration > timedelta(hours=168)):
-            flash("La duración debe estar entre 1 y 168 horas (máximo 7 días).", "danger")
+        if auction.is_in_person and duration > MAX_AUCTION_DURATION:
+            flash("La duración no puede superar los 30 días.", "danger")
+            return redirect(url_for("private_area.edit_auction", auction_id=auction.id))
+        if not auction.is_in_person and (duration < timedelta(hours=1) or duration > MAX_AUCTION_DURATION):
+            flash("La duración debe estar entre 1 hora y 30 días.", "danger")
             return redirect(url_for("private_area.edit_auction", auction_id=auction.id))
 
     is_finished = auction.closes_at.replace(tzinfo=None) <= datetime.now(timezone.utc).replace(

@@ -105,10 +105,11 @@
           {% if auction.is_in_person %}
           <label class="form-label" for="closes-at">Fecha y hora de finalización en el local (Uruguay)</label>
           <input class="form-control" id="closes-at" name="closes_at" type="datetime-local" value="{{ auction.closes_at_montevideo.strftime('%Y-%m-%dT%H:%M') }}" required>
+          <div class="form-text">La duración máxima es de 30 días.</div>
           {% else %}
           <label class="form-label" for="closes-on">Fecha de cierre (Uruguay)</label>
           <input class="form-control" id="closes-on" name="closes_on" type="date" value="{{ auction.closes_at_montevideo.strftime('%Y-%m-%d') }}" required>
-          <div class="form-text">El cierre será a las 22:00 h de Uruguay; la duración debe quedar entre 1 y 168 horas.</div>
+          <div class="form-text">El cierre será a las 22:00 h de Uruguay; la duración debe quedar entre 1 hora y 30 días.</div>
           {% endif %}
         </div>
       {% endif %}
@@ -218,7 +219,7 @@
         <div class="col-md-6">
           <label class="form-label" for="relaunch-closes-on">Fecha de cierre (Uruguay)</label>
           <input class="form-control" id="relaunch-closes-on" name="closes_on" type="date" value="{{ relaunch_closes_on }}" required>
-          <div class="form-text">El nuevo remate finalizará a las 22:00 h de Uruguay; duración entre 1 y 168 horas.</div>
+          <div class="form-text">El nuevo remate finalizará a las 22:00 h de Uruguay; duración entre 1 hora y 30 días.</div>
         </div>
         <div class="col-12">
           <label class="form-label" for="relaunch-description">Descripción</label>

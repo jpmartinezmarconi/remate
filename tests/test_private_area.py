@@ -1237,34 +1237,118 @@ class PrivateAreaTest(unittest.TestCase):
             self.assertFalse(relaunch.is_upcoming)
             self.assertEqual(relaunch.closes_at_montevideo.hour, 22)
 
-    def test_closing_date_must_be_within_one_hour_and_seven_days(self):
+    def test_online_duration_limit_on_create_edit_and_relaunch(self):
         self.login()
-        closes_on = (
-            datetime.now(timezone.utc)
-            .astimezone(ZoneInfo("America/Montevideo"))
-            .date()
-            + timedelta(days=8)
-        ).isoformat()
-        invalid = self.create_lot("D-169", closes_on=closes_on)
-        self.assertIn("entre 1 y 168 horas", invalid.get_data(as_text=True))
-        with self.app.app_context():
-            self.assertEqual(Auction.query.count(), 0)
-
         start = (
             datetime.now(timezone.utc) + timedelta(days=1)
         ).astimezone(ZoneInfo("America/Montevideo")).replace(
             hour=22, minute=0, second=0, microsecond=0
         )
-        self.create_lot(
-            "D-168",
+        closes_on = (start.date() + timedelta(days=30)).isoformat()
+        early_start = (start - timedelta(minutes=1)).strftime("%Y-%m-%dT%H:%M")
+        valid_start = start.strftime("%Y-%m-%dT%H:%M")
+        invalid = self.create_lot(
+            "D-721",
             start_mode="scheduled",
-            starts_at=start.strftime("%Y-%m-%dT%H:%M"),
-            closes_on=(start.date() + timedelta(days=7)).isoformat(),
+            starts_at=early_start,
+            closes_on=closes_on,
+        )
+        self.assertIn("entre 1 hora y 30 días", invalid.get_data(as_text=True))
+        too_short = self.create_lot(
+            "D-SHORT",
+            start_mode="scheduled",
+            starts_at=(start - timedelta(minutes=30)).strftime("%Y-%m-%dT%H:%M"),
+            closes_on=start.date().isoformat(),
+        )
+        self.assertIn("entre 1 hora y 30 días", too_short.get_data(as_text=True))
+        with self.app.app_context():
+            self.assertEqual(Auction.query.count(), 0)
+
+        self.create_lot(
+            "D-720",
+            start_mode="scheduled",
+            starts_at=valid_start,
+            closes_on=closes_on,
         )
         with self.app.app_context():
             auction = Auction.query.one()
-            self.assertEqual(auction.closes_at - auction.starts_at, timedelta(days=7))
+            auction_id = auction.id
+            self.assertEqual(auction.closes_at - auction.starts_at, timedelta(days=30))
             self.assertEqual(auction.closes_at_montevideo.hour, 22)
+
+        edit_url = f"/area-privada/lotes/{auction_id}/editar"
+        data = {
+            "csrf_token": self.csrf_token(),
+            "title": "Artículo D-720",
+            "description": "Descripción del artículo",
+            "lot_number": "D-720",
+            "group_id": str(self.created_groups["Colección"]),
+            "starting_price": "100",
+            "currency": "UYU",
+            "commission_percent": "20",
+            "quantity": "3",
+            "sale_mode": "units",
+            "starts_at": early_start,
+            "closes_on": closes_on,
+        }
+        invalid_edit = self.client.post(edit_url, data=data, follow_redirects=True)
+        self.assertIn("entre 1 hora y 30 días", invalid_edit.get_data(as_text=True))
+        data["starts_at"] = valid_start
+        valid_edit = self.client.post(edit_url, data=data, follow_redirects=True)
+        self.assertIn("se actualizó correctamente", valid_edit.get_data(as_text=True))
+
+        with self.app.app_context():
+            auction = db.session.get(Auction, auction_id)
+            auction.starts_at = datetime.now(timezone.utc) - timedelta(days=2)
+            auction.closes_at = datetime.now(timezone.utc) - timedelta(days=1)
+            db.session.commit()
+        data["action"] = "relaunch"
+        data["start_mode"] = "scheduled"
+        data["starts_at"] = early_start
+        invalid_relaunch = self.client.post(edit_url, data=data, follow_redirects=True)
+        self.assertIn("entre 1 hora y 30 días", invalid_relaunch.get_data(as_text=True))
+        data["starts_at"] = valid_start
+        valid_relaunch = self.client.post(edit_url, data=data, follow_redirects=True)
+        self.assertIn("se publicó nuevamente", valid_relaunch.get_data(as_text=True))
+        with self.app.app_context():
+            relaunch = Auction.query.filter(Auction.id != auction_id).one()
+            self.assertEqual(relaunch.closes_at - relaunch.starts_at, timedelta(days=30))
+
+    def test_in_person_duration_cannot_exceed_thirty_days(self):
+        self.login()
+        start = (datetime.now(timezone.utc) + timedelta(days=1)).astimezone(
+            ZoneInfo("America/Montevideo")
+        ).replace(hour=9, minute=0, second=0, microsecond=0)
+        start_text = start.strftime("%Y-%m-%dT%H:%M")
+        valid_close = (start + timedelta(days=30)).strftime("%Y-%m-%dT%H:%M")
+        invalid_close = (start + timedelta(days=30, minutes=1)).strftime("%Y-%m-%dT%H:%M")
+        invalid = self.create_lot(
+            "LOCAL-LONG", is_in_person="on", starts_at=start_text, closes_at=invalid_close,
+        )
+        self.assertIn("no puede superar los 30 días", invalid.get_data(as_text=True))
+        self.create_lot(
+            "LOCAL-MAX", is_in_person="on", starts_at=start_text, closes_at=valid_close,
+        )
+        with self.app.app_context():
+            auction = Auction.query.one()
+            auction_id = auction.id
+            self.assertEqual(auction.closes_at - auction.starts_at, timedelta(days=30))
+        data = {
+            "csrf_token": self.csrf_token(),
+            "title": "Artículo LOCAL-MAX",
+            "description": "Descripción del artículo",
+            "lot_number": "LOCAL-MAX",
+            "group_id": str(self.created_groups["Colección"]),
+            "commission_percent": "20",
+            "quantity": "3",
+            "sale_mode": "units",
+            "starts_at": start_text,
+            "closes_at": invalid_close,
+        }
+        invalid_edit = self.client.post(
+            f"/area-privada/lotes/{auction_id}/editar", data=data, follow_redirects=True
+        )
+        self.assertIn("no puede superar los 30 días", invalid_edit.get_data(as_text=True))
 
     def test_can_delete_selected_lots_and_then_the_entire_empty_group(self):
         self.login()

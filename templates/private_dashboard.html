@@ -108,11 +108,12 @@
       <div class="col-md-4" id="online-close-field">
         <label class="form-label" for="closes-on">Fecha de cierre (Uruguay)</label>
         <input class="form-control" id="closes-on" name="closes_on" type="date" value="{{ default_closes_on }}" required>
-        <div class="form-text">La subasta finalizará a las 22:00 h de Uruguay; duración entre 1 y 168 horas.</div>
+        <div class="form-text">La subasta finalizará a las 22:00 h de Uruguay; duración entre 1 hora y 30 días.</div>
       </div>
       <div class="col-md-6" id="in-person-close-field" hidden>
         <label class="form-label" for="closes-at">Fecha y hora de finalización en el local (Uruguay)</label>
         <input class="form-control" id="closes-at" name="closes_at" type="datetime-local">
+        <div class="form-text">La duración máxima es de 30 días.</div>
       </div>
       <div class="col-md-4">
         <label class="form-label" for="photos">Fotos del artículo</label>
