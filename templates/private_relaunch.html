@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% block title %}Republicar lotes · Área privada{% endblock %}
+{% block content %}
+<section class="container private-page">
+  <div class="private-header">
+    <div>
+      <span class="section-kicker">ADMINISTRACIÓN</span>
+      <h1>Republicar lotes</h1>
+      <p>Grupo «{{ group.name }}». Elegí el plazo de cada lote: se publican ahora y finalizan a las 22:00 h de Uruguay.</p>
+    </div>
+    <a class="btn btn-outline-primary" href="{{ url_for('private_area.dashboard') }}">Volver al panel</a>
+  </div>
+
+  <section class="private-panel">
+    <form method="post" action="{{ url_for('private_area.relaunch_group_auctions', group_id=group.id) }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="confirm" value="1">
+      <div class="table-responsive">
+        <table class="table align-middle">
+          <thead>
+            <tr><th>Lote</th><th>Artículo</th><th>Precio base</th><th>Cantidad</th><th>Plazo y cierre</th></tr>
+          </thead>
+          <tbody>
+            {% for auction in auctions %}
+              <tr>
+                <td><strong>{{ auction.display_lot_number }}</strong></td>
+                <td>{{ auction.title }}</td>
+                <td>{{ auction.starting_price|money(auction.currency) }}{% if auction.sale_mode == "units" %} por unidad{% endif %}</td>
+                <td>
+                  {% set limit, default, note = stock[auction.id] %}
+                  <input class="form-control" type="number" name="quantity_{{ auction.id }}" min="1" max="{{ auction.quantity if limit is none else limit }}" step="1" value="{{ default or '' }}" aria-label="Cantidad a republicar del lote {{ auction.display_lot_number }}" required>
+                  {% if note %}<small class="d-block text-secondary">{{ note }}</small>{% endif %}
+                </td>
+                <td>
+                  <input type="hidden" name="auction_ids" value="{{ auction.id }}">
+                  <select class="form-select" name="closes_on_{{ auction.id }}" aria-label="Plazo del lote {{ auction.display_lot_number }}" required>
+                    {% for value, days, label in closing_options %}
+                      <option value="{{ value }}" {% if days == default_days %}selected{% endif %}>{{ days }} día{{ "" if days == 1 else "s" }} · cierra {{ label }} 22:00</option>
+                    {% endfor %}
+                  </select>
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      <button class="btn btn-auction" type="submit">Confirmar republicación</button>
+    </form>
+  </section>
+</section>
+{% endblock %}

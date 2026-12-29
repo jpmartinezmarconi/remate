@@ -289,6 +289,7 @@ class AuctionCompletionNotificationTest(unittest.TestCase):
             auction.commission_percent = Decimal("17.50")
             Bid.query.filter_by(auction_id=auction_id).one().amount = Decimal("150.01")
             AuctionPayment.query.filter_by(auction_id=auction_id).one().status = "paid"
+            AuctionPayment.query.filter_by(auction_id=auction_id).one().units = 2
             db.session.commit()
             self.assertEqual(send_due_auction_winner_notifications(now), 1)
 
@@ -296,13 +297,35 @@ class AuctionCompletionNotificationTest(unittest.TestCase):
         for part in ("plain", "html"):
             body = message.get_body((part,)).get_content()
             for detail in (
-                "US$ 150.01", "3 unidades", "US$ 450.03",
-                "17.50%", "US$ 78.76", "US$ 528.79",
+                "US$ 150.01", "2 unidades", "US$ 300.02",
+                "17.50%", "US$ 52.50", "US$ 352.52",
                 "comprobante de pago", "WhatsApp",
             ):
                 self.assertIn(detail, body)
             self.assertNotIn("ya figura como pagado", body)
             self.assertNotIn("no vuelvas a pagar", body)
+
+    @patch("app.auction_reminders.smtplib.SMTP")
+    def test_winner_email_asks_for_units_instead_of_charging_all(self, smtp):
+        now = datetime.now(timezone.utc)
+        auction_id = self.create_auction(
+            "Unidades a elegir", closes_at=now - timedelta(minutes=1), bid=True
+        )
+        with self.app.app_context():
+            auction = db.session.get(Auction, auction_id)
+            auction.sale_mode = "units"
+            auction.quantity = 3
+            db.session.commit()
+            self.assertEqual(send_due_auction_winner_notifications(now), 1)
+
+        message = smtp.return_value.__enter__.return_value.send_message.call_args.args[0]
+        for part in ("plain", "html"):
+            body = message.get_body((part,)).get_content()
+            self.assertIn("hay 3 unidades", body)
+            self.assertIn("$U 180.00", body)
+            self.assertIn(f"cuenta/subasta/{auction_id}/pagar", body)
+            self.assertNotIn("$U 540.00", body)
+            self.assertNotIn("Total de la adjudicación", body)
 
     @patch("app.auction_reminders.smtplib.SMTP")
     def test_failed_winner_email_remains_pending_and_is_retried(self, smtp):

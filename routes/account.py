@@ -23,6 +23,7 @@ from app.payments import (
     PAYMENT_METHODS,
     PAYMENT_PORTALS,
     auction_payment_breakdown,
+    awarded_units,
 )
 from app.email_notifications import send_business_notification
 from models.auction import Auction
@@ -75,7 +76,10 @@ def _profile_error(values: dict[str, str]) -> str | None:
     return None
 
 
-def _winning_amount(auction: Auction) -> Decimal:
+def _winning_amount(auction: Auction, chosen_units: int | None = None) -> Decimal | None:
+    units = awarded_units(auction.quantity, auction.sale_mode, chosen_units)
+    if units is None:
+        return None
     winning_bid = (
         Bid.query.filter_by(auction_id=auction.id)
         .order_by(Bid.amount.desc(), Bid.created_at.asc(), Bid.id.asc())
@@ -84,9 +88,16 @@ def _winning_amount(auction: Auction) -> Decimal:
     if winning_bid is None:
         raise ValueError("An auction without bids has no winning bid.")
     return auction_payment_breakdown(
-        winning_bid.amount, auction.quantity, auction.sale_mode,
+        winning_bid.amount, units, auction.sale_mode,
         auction.commission_percent,
     )[2]
+
+
+def _parse_units(value: str, auction: Auction) -> int | None:
+    if not (value.isascii() and value.isdigit() and len(value) <= 10):
+        return None
+    units = int(value)
+    return units if 1 <= units <= auction.quantity else None
 
 
 @account_bp.get("")
@@ -140,7 +151,11 @@ def dashboard():
             ).all()
         }
     payment_totals = {
-        auction.id: _winning_amount(auction) for auction in won_auctions
+        auction.id: _winning_amount(
+            auction,
+            payments[auction.id].units if auction.id in payments else None,
+        )
+        for auction in won_auctions
     }
     return render_template(
         "account_dashboard.html",
@@ -246,29 +261,47 @@ def pay_for_auction(auction_id: int):
     if payment and payment.status == "paid":
         flash("Este lote ya figura como pagado.", "info")
         return redirect(url_for("account.dashboard"))
+    chooses_units = auction.sale_mode == "units" and auction.quantity > 1
+    units = payment.units if payment else None
+    if chooses_units:
+        submitted = request.form if request.method == "POST" else request.args
+        if request.method == "POST" or "units" in submitted:
+            units = _parse_units(submitted.get("units", ""), auction)
+            if units is None:
+                flash(f"Elegí una cantidad de 1 a {auction.quantity} unidades.", "danger")
+                return redirect(url_for("account.pay_for_auction", auction_id=auction.id))
+    elif auction.sale_mode == "units":
+        units = 1
     if request.method == "POST":
         is_new_payment = payment is None
+        units_changed = payment is not None and payment.units != units
         method = request.form.get("method", "")
         if method not in PAYMENT_METHODS:
             flash("Seleccioná un método de pago válido.", "danger")
             return redirect(url_for("account.pay_for_auction", auction_id=auction.id))
-        total = _winning_amount(auction)
+        total = _winning_amount(auction, units)
         if payment is None:
             payment = AuctionPayment(
                 auction=auction,
                 user=g.current_user,
                 method=method,
                 amount=total,
+                units=units,
                 status="pending",
             )
             db.session.add(payment)
         else:
             payment.method = method
             payment.amount = total
+            payment.units = units
             payment.status = "pending"
             payment.updated_at = datetime.now(timezone.utc)
         db.session.commit()
-        if is_new_payment:
+        if is_new_payment or units_changed:
+            units_line = (
+                f"Unidades: {units} de {auction.quantity}\n"
+                if auction.sale_mode == "units" else ""
+            )
             try:
                 send_business_notification(
                     "Nueva compra registrada · Remate Martínez",
@@ -278,6 +311,7 @@ def pay_for_auction(auction_id: int):
                     f"Comprador: {g.current_user.full_name or g.current_user.username}\n"
                     f"Correo: {g.current_user.email}\n"
                     f"Método de pago: {PAYMENT_METHODS[method]}\n"
+                    f"{units_line}"
                     f"Total: {format_money(total, auction.currency)}\n",
                 )
             except (OSError, RuntimeError, smtplib.SMTPException, ValueError):
@@ -291,7 +325,9 @@ def pay_for_auction(auction_id: int):
         "auction_payment.html",
         auction=auction,
         payment=payment,
-        total=_winning_amount(auction),
+        total=_winning_amount(auction, units),
+        units=units,
+        chooses_units=chooses_units,
         payment_methods=PAYMENT_METHODS,
         payment_details=PAYMENT_DETAILS,
     )

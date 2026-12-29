@@ -32,7 +32,7 @@
       <a class="btn btn-auction w-100 mt-auto" href="{{ url_for('auction.detail', auction_id=auction.id) }}">Ver artículo</a>
     {% else %}
     {% if auction.sale_mode == "units" %}
-      <p class="auction-quantity">{{ auction.quantity }} unidades · puja por unidad</p>
+      <p class="auction-quantity">{{ auction.quantity }} unidades · se venden por unidad</p>
     {% elif auction.quantity > 1 %}
       <p class="auction-quantity">Lote completo · {{ auction.quantity }} piezas</p>
     {% endif %}

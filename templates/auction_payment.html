@@ -7,11 +7,20 @@
     <span class="section-kicker">LOTE GANADO · Nº {{ auction.display_lot_number }}</span>
     <h1>{{ auction.title }}</h1>
     <p class="text-secondary">Seleccioná una opción para continuar al sitio oficial de eBROU o Prex. Al salir, deberás completar la transferencia manualmente con el importe y los datos de cuenta indicados aquí.</p>
-    {% set hammer_total = auction.current_price * (auction.quantity if auction.sale_mode == 'units' else 1) %}
-    {% set commission_total = (hammer_total * auction.commission_percent / 100)|round(2) %}
+    {% if chooses_units %}
+      <form method="get" class="mb-3">
+        <label class="form-label" for="units">Se vende por unidad a {{ auction.current_price|money(auction.currency) }} cada una. ¿Cuántas unidades llevás? (de 1 a {{ auction.quantity }})</label>
+        <div class="input-group">
+          <input class="form-control" id="units" name="units" type="number" min="1" max="{{ auction.quantity }}" step="1" value="{{ units or '' }}" required>
+          <button class="btn btn-outline-primary" type="submit">Ver total</button>
+        </div>
+      </form>
+    {% endif %}
+    {% if total is not none %}
+    {% set hammer_total = auction.current_price * (units if auction.sale_mode == 'units' else 1) %}
     <dl class="payment-breakdown">
-      <div><dt>Importe de la oferta{% if auction.sale_mode == "units" %} × {{ auction.quantity }} unidades{% endif %}</dt><dd>{{ hammer_total|money(auction.currency) }}</dd></div>
-      <div><dt>Comisión ({{ auction.commission_percent }}%)</dt><dd>{{ commission_total|money(auction.currency) }}</dd></div>
+      <div><dt>Importe de la oferta{% if auction.sale_mode == "units" %} × {{ units }} unidad{{ "" if units == 1 else "es" }}{% endif %}</dt><dd>{{ hammer_total|money(auction.currency) }}</dd></div>
+      <div><dt>Comisión ({{ auction.commission_percent }}%)</dt><dd>{{ (total - hammer_total)|money(auction.currency) }}</dd></div>
       <div class="payment-total"><dt>Total pendiente</dt><dd>{{ total|money(auction.currency) }}</dd></div>
     </dl>
 
@@ -21,6 +30,7 @@
 
     <form method="post">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      {% if chooses_units %}<input type="hidden" name="units" value="{{ units }}">{% endif %}
       <fieldset>
         <legend class="form-label">Método de pago</legend>
         {% for method, label in payment_methods.items() %}
@@ -35,6 +45,7 @@
       <div class="alert alert-secondary mt-3"><strong>Importe total a pagar:</strong> {{ total|money(auction.currency) }}. Guardá el importe y los datos de cuenta antes de continuar: no se enviarán automáticamente al banco. La transferencia queda pendiente hasta que Remate Martínez confirme su recepción.</div>
       <button class="btn btn-auction btn-lg w-100 mt-3" type="submit">Continuar al sitio de pago</button>
     </form>
+    {% endif %}
   </div>
 </section>
 {% endblock %}

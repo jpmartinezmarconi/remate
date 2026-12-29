@@ -9,6 +9,11 @@
       <button class="btn btn-outline-primary" type="submit">Cerrar sesión</button>
     </form>
   </div>
+  <form method="get" action="{{ url_for('private_area.dashboard') }}#lotes" class="d-flex flex-wrap gap-2 mb-3" role="search">
+    <input class="form-control w-auto flex-grow-1" type="search" name="q" value="{{ search }}" placeholder="Buscar por número de lote, descripción o palabras" aria-label="Buscar lotes">
+    <button class="btn btn-auction" type="submit">Buscar</button>
+    {% if search %}<a class="btn btn-outline-primary" href="{{ url_for('private_area.dashboard') }}">Limpiar búsqueda</a>{% endif %}
+  </form>
   <nav class="d-flex flex-wrap gap-2 mb-4" aria-label="Secciones del área privada">
     <a class="btn btn-outline-primary" href="{{ url_for('private_area.bid_history') }}">Historial de pujas</a>
     <a class="btn btn-outline-primary" href="{{ url_for('private_area.sales') }}">Ventas</a>
@@ -103,7 +108,7 @@
       <div class="col-md-4">
         <label class="form-label" for="quantity">Cantidad de unidades o piezas</label>
         <input class="form-control" id="quantity" name="quantity" type="number" min="1" step="1" value="1" required>
-        <div class="form-text" id="online-quantity-help">En modo unidades, la puja es por unidad y se adjudica toda la cantidad.</div>
+        <div class="form-text" id="online-quantity-help">En modo unidades, la puja es por unidad y el ganador elige cuántas lleva.</div>
       </div>
       <div class="col-md-4" id="online-close-field">
         <label class="form-label" for="closes-on">Fecha de cierre (Uruguay)</label>
@@ -134,13 +139,14 @@
     </form>
   </section>
 
-  <section class="private-panel mt-4">
+  <section class="private-panel mt-4" id="lotes">
+    {% if search %}<p role="status"><strong>Resultados para «{{ search }}».</strong> <a href="{{ url_for('private_area.dashboard') }}#lotes">Ver todos</a></p>{% endif %}
     <div class="d-flex flex-wrap justify-content-between align-items-end gap-2 mb-3">
       <div><h2 class="mb-1">Grupos y lotes</h2><p class="text-secondary mb-0">Cada lote se muestra una sola vez. Las rondas anteriores conservan sus pujas y pagos; al eliminar una ronda se elimina su historial.</p></div>
       <span class="auction-count">{{ visible_lot_count }} lote{{ '' if visible_lot_count == 1 else 's' }}</span>
     </div>
-    {% if groups %}
-      {% for group in groups %}
+    {% if listed_groups %}
+      {% for group in listed_groups %}
         {% set lots = lots_by_group[group.id] %}
         <article class="border rounded-3 p-3 mb-3">
           <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
@@ -210,7 +216,7 @@
               </table>
             </div>
             <div class="d-flex flex-wrap gap-2">
-              <button class="btn btn-sm btn-auction" type="submit" form="bulk-delete-{{ group.id }}" formaction="{{ url_for('private_area.relaunch_group_auctions', group_id=group.id) }}" onclick="return confirm('¿Republicar los lotes seleccionados ahora, conservando su grupo, precio base y cantidad?');">Republicar lotes seleccionados</button>
+              <button class="btn btn-sm btn-auction" type="submit" form="bulk-delete-{{ group.id }}" formaction="{{ url_for('private_area.relaunch_group_auctions', group_id=group.id) }}">Republicar lotes seleccionados</button>
               <button class="btn btn-sm btn-danger" type="submit" form="bulk-delete-{{ group.id }}" onclick="return confirm('¿Eliminar las rondas seleccionadas y su historial?');">Eliminar lotes seleccionados</button>
             </div>
           {% else %}
@@ -219,7 +225,7 @@
         </article>
       {% endfor %}
     {% else %}
-      <p class="empty-state mb-0">Todavía no hay grupos de ventas.</p>
+      <p class="empty-state mb-0">{% if search %}No se encontraron lotes.{% else %}Todavía no hay grupos de ventas.{% endif %}</p>
     {% endif %}
   </section>
 </section>

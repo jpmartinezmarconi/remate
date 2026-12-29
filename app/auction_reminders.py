@@ -13,7 +13,12 @@ from sqlalchemy import or_
 from app.database import db
 from .money import format_money
 from app.mail_message import transactional_message
-from app.payments import PAYMENT_DETAILS, PAYMENT_METHODS, auction_payment_breakdown
+from app.payments import (
+    PAYMENT_DETAILS,
+    PAYMENT_METHODS,
+    auction_payment_breakdown,
+    awarded_units,
+)
 from models.auction import Auction
 from models.auction_closing_reminder import AuctionClosingReminder
 from models.auction_completion_notification import AuctionCompletionNotification
@@ -328,7 +333,14 @@ def send_due_auction_completion_notifications(
                     payment_details = (
                         f"{payment.method.replace('_', ' ').title()} · "
                         f"{payment.status.title()} · "
-                        f"{format_money(payment.amount, auction.currency)}"
+                        + (
+                            "cantidad a elegir"
+                            if awarded_units(
+                                auction.quantity, auction.sale_mode, payment.units
+                            ) is None
+                            else format_money(payment.amount, auction.currency)
+                            + (f" · {payment.units} unidades" if payment.units else "")
+                        )
                     )
                 summary = (
                     "La subasta finalizó con un ganador. Revisá sus datos para "
@@ -469,16 +481,41 @@ def send_due_auction_winner_notifications(now: datetime | None = None) -> int:
 
             auction_url = _auction_url(base_url, auction.id)
             amount = format_money(winner_bid.amount, auction.currency)
-            subtotal, commission, total = auction_payment_breakdown(
-                winner_bid.amount, auction.quantity, auction.sale_mode,
-                auction.commission_percent,
+            payment = AuctionPayment.query.filter_by(auction_id=auction_id).first()
+            units = awarded_units(
+                auction.quantity, auction.sale_mode, payment.units if payment else None
             )
-            quantity_label = (
-                f" × {auction.quantity} unidades" if auction.sale_mode == "units" else ""
-            )
-            subtotal_text = format_money(subtotal, auction.currency)
-            commission_text = format_money(commission, auction.currency)
-            total_text = format_money(total, auction.currency)
+            if units is None:
+                # Totals depend on how many units the winner decides to take.
+                unit_total = auction_payment_breakdown(
+                    winner_bid.amount, 1, auction.sale_mode, auction.commission_percent
+                )[2]
+                payment_url = urljoin(
+                    base_url.rstrip("/") + "/", f"cuenta/subasta/{auction.id}/pagar"
+                )
+                amount_lines = [
+                    ("Se vende por unidad", f"hay {auction.quantity} unidades"),
+                    ("Precio por unidad con comisión "
+                     f"({auction.commission_percent}%)",
+                     format_money(unit_total, auction.currency)),
+                    ("Elegí cuántas llevás y mirá el total en", payment_url),
+                ]
+            else:
+                subtotal, commission, total = auction_payment_breakdown(
+                    winner_bid.amount, units, auction.sale_mode,
+                    auction.commission_percent,
+                )
+                quantity_label = (
+                    f" × {units} unidad{'' if units == 1 else 'es'}"
+                    if auction.sale_mode == "units" else ""
+                )
+                amount_lines = [
+                    (f"Importe de la oferta{quantity_label}",
+                     format_money(subtotal, auction.currency)),
+                    (f"Comisión ({auction.commission_percent}%)",
+                     format_money(commission, auction.currency)),
+                    ("Total de la adjudicación", format_money(total, auction.currency)),
+                ]
             payment_options = [
                 f"{label}: {PAYMENT_DETAILS[method]}"
                 for method, label in PAYMENT_METHODS.items()
@@ -492,9 +529,8 @@ def send_due_auction_winner_notifications(now: datetime | None = None) -> int:
                 f"¡Felicitaciones! Tu oferta ganó el lote {auction.display_lot_number}: "
                 f"{auction.title}.\n\n"
                 f"Oferta ganadora: {amount}\n"
-                f"Importe de la oferta{quantity_label}: {subtotal_text}\n"
-                f"Comisión ({auction.commission_percent}%): {commission_text}\n"
-                f"Total de la adjudicación: {total_text}\n\n"
+                + "".join(f"{label}: {value}\n" for label, value in amount_lines)
+                + "\n"
                 "Formas de pago:\n"
                 + "\n".join(payment_options)
                 + "\n\nUna vez realizada la transferencia, enviá el comprobante de pago "
@@ -513,12 +549,12 @@ def send_due_auction_winner_notifications(now: datetime | None = None) -> int:
                 f"<p>¡Felicitaciones! Tu oferta ganó el lote "
                 f"<strong>{escape(auction.display_lot_number)}</strong>.</p>"
                 f"<h2>{escape(auction.title)}</h2>"
-                f"<p><strong>Oferta ganadora:</strong> {escape(amount)}</p>"
-                f"<p><strong>Importe de la oferta{escape(quantity_label)}:</strong> "
-                f"{escape(subtotal_text)}<br>"
-                f"<strong>Comisión ({escape(str(auction.commission_percent))}%):</strong> "
-                f"{escape(commission_text)}<br>"
-                f"<strong>Total de la adjudicación:</strong> {escape(total_text)}</p>"
+                f"<p><strong>Oferta ganadora:</strong> {escape(amount)}</p><p>"
+                + "<br>".join(
+                    f"<strong>{escape(label)}:</strong> {escape(value)}"
+                    for label, value in amount_lines
+                )
+                + "</p>"
                 "<h2>Formas de pago</h2>"
                 + "".join(f"<p>{escape(option)}</p>" for option in payment_options)
                 + "<p>Una vez realizada la transferencia, enviá el comprobante de pago "

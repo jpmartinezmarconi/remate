@@ -70,7 +70,10 @@ def _auction_summary(auction: Auction) -> str:
         f"{price_label}: {format_money(auction.current_price, auction.currency)}."
     )
     if auction.sale_mode == "units":
-        details.append(f"Oferta por unidad; cantidad: {auction.quantity}.")
+        details.append(
+            f"Oferta por unidad; cantidad: {auction.quantity}. "
+            "Quien gana elige cuántas unidades lleva."
+        )
     else:
         details.append("La oferta corresponde al lote completo.")
     details.append(f"Comisión de este lote: {auction.commission_percent}%.")

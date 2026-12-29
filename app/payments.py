@@ -15,6 +15,13 @@ PAYMENT_DETAILS = {
 }
 
 
+def awarded_units(quantity: int, sale_mode: str, chosen: int | None) -> int | None:
+    """Units to charge, or None while the winner still has to choose."""
+    if sale_mode != "units" or quantity == 1:
+        return 1
+    return chosen
+
+
 def auction_payment_breakdown(
     bid_amount: Decimal, quantity: int, sale_mode: str, commission_percent: Decimal
 ) -> tuple[Decimal, Decimal, Decimal]:

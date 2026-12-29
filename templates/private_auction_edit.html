@@ -198,7 +198,8 @@
         </div>
         <div class="col-md-6">
           <label class="form-label" for="relaunch-quantity">Cantidad de unidades o piezas</label>
-          <input class="form-control" id="relaunch-quantity" name="quantity" type="number" min="1" step="1" value="{{ auction.quantity }}" required>
+          <input class="form-control" id="relaunch-quantity" name="quantity" type="number" min="1" {% if stock_limit is not none %}max="{{ stock_limit }}"{% endif %} step="1" value="{{ stock_default or '' }}" required>
+          {% if stock_note %}<div class="form-text">{{ stock_note }}</div>{% endif %}
         </div>
         <div class="col-12">
           <fieldset>

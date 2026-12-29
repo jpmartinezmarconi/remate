@@ -149,7 +149,7 @@ class PrivateAreaTest(unittest.TestCase):
                         return auction
 
                     with patch.object(db, "get_or_404", side_effect=load_auction):
-                        response = self.client.get(f"/cuenta/subasta/{auction_id}/pagar")
+                        response = self.client.get(f"/cuenta/subasta/{auction_id}/pagar?units=1")
                     self.assertEqual(response.status_code, 200 if closed else 404)
                     if closed:
                         page = response.get_data(as_text=True)
@@ -441,6 +441,7 @@ class PrivateAreaTest(unittest.TestCase):
                 Bid(amount=200, auction=second, user_id=winner_id),
                 Bid(amount=300, auction=active, user_id=winner_id),
                 AuctionPayment(auction=second, user_id=winner_id, method="prex", amount=240, status="paid"),
+                AuctionPayment(auction=first, user_id=winner_id, method="prex", amount=360, units=2, status="pending"),
             ])
             db.session.commit()
         path = "/area-privada/ventas/exportar"
@@ -459,7 +460,7 @@ class PrivateAreaTest(unittest.TestCase):
             self.assertIn("PRINT-ONE", content)
             self.assertEqual("PRINT-TWO" in content, len(selected_ids) == 2)
             self.assertNotIn("NOT-SOLD", content)
-            self.assertIn("$U 540.00", content)
+            self.assertIn("$U 360.00", content)
             self.assertIn("Test Member", content)
             self.assertIn("Pendiente", content)
             self.assertIn("guardar como PDF", content)
@@ -479,7 +480,8 @@ class PrivateAreaTest(unittest.TestCase):
         self.assertEqual(rows_by_lot["PRINT-ONE"]["Artículo"], "'=1+1")
         self.assertEqual(rows_by_lot["PRINT-ONE"]["Oferta ganadora"], "150.00")
         self.assertEqual(rows_by_lot["PRINT-ONE"]["Moneda"], "UYU")
-        self.assertEqual(rows_by_lot["PRINT-ONE"]["Total con comisión"], "540.00")
+        self.assertEqual(rows_by_lot["PRINT-ONE"]["Total con comisión"], "360.00")
+        self.assertEqual(rows_by_lot["PRINT-ONE"]["Unidades adjudicadas"], "2")
         self.assertEqual(rows_by_lot["PRINT-TWO"]["Total con comisión"], "240.00")
         self.assertEqual(rows_by_lot["PRINT-TWO"]["Pago"], "Pagado")
         self.assertEqual(rows_by_lot["PRINT-ONE"]["Pago"], "Pendiente")
@@ -730,7 +732,9 @@ class PrivateAreaTest(unittest.TestCase):
         active = self.client.get("/subastas-activas")
         self.assertIn(b"Colecci\xc3\xb3n", active.data)
         detail = self.client.get(f"/subasta/{auction_id}")
-        self.assertIn(b"el ganador se adjudica toda la cantidad", detail.data)
+        self.assertIn("Se vende por unidad.".encode(), detail.data)
+        self.assertIn("al cierre elegís cuántas llevás (de 1 a 3)".encode(), detail.data)
+        self.assertNotIn(b"se adjudica toda la cantidad", detail.data)
         self.assertIn(b'data-photo-lightbox aria-label="Vista ampliada', detail.data)
         self.assertEqual(detail.data.count(b'data-lightbox-image='), 6)
         self.assertIn(b'data-lightbox-previous', detail.data)
@@ -1240,12 +1244,13 @@ class PrivateAreaTest(unittest.TestCase):
     def test_online_duration_limit_on_create_edit_and_relaunch(self):
         self.login()
         start = (
-            datetime.now(timezone.utc) + timedelta(days=1)
+            datetime.now(timezone.utc) + timedelta(days=2)
         ).astimezone(ZoneInfo("America/Montevideo")).replace(
             hour=22, minute=0, second=0, microsecond=0
         )
         closes_on = (start.date() + timedelta(days=30)).isoformat()
-        early_start = (start - timedelta(minutes=1)).strftime("%Y-%m-%dT%H:%M")
+        # Starting the previous day makes the same closing date 31 days away.
+        early_start = (start - timedelta(days=1)).strftime("%Y-%m-%dT%H:%M")
         valid_start = start.strftime("%Y-%m-%dT%H:%M")
         invalid = self.create_lot(
             "D-721",
@@ -1476,9 +1481,12 @@ class PrivateAreaTest(unittest.TestCase):
         self.assertEqual(self.client.post(path, data={"csrf_token": self.csrf_token(), "status": "invalid"}).status_code, 400)
         self.client.post(path, data={"csrf_token": self.csrf_token(), "status": "paid"})
         with self.app.app_context():
+            self.assertEqual(AuctionPayment.query.count(), 0)
+        self.client.post(path, data={"csrf_token": self.csrf_token(), "status": "paid", "units": "2"})
+        with self.app.app_context():
             payment = AuctionPayment.query.one()
-            self.assertEqual((payment.status, payment.user_id, payment.method, payment.amount),
-                             ("paid", winner_id, "not_specified", Decimal("540.00")))
+            self.assertEqual((payment.status, payment.user_id, payment.method, payment.amount, payment.units),
+                             ("paid", winner_id, "not_specified", Decimal("360.00"), 2))
         self.assertIn("Marcar como pendiente", self.client.get("/area-privada/ventas").get_data(as_text=True))
         self.assertIn("Pagado", self.client.get("/cuenta").get_data(as_text=True))
         response = self.client.post(f"/cuenta/subasta/{auction_id}/pagar",
@@ -1521,7 +1529,7 @@ class PrivateAreaTest(unittest.TestCase):
             db.session.add_all([
                 Bid(amount=150, auction=auction, user_id=winner_id),
                 AuctionPayment(auction=auction, user_id=winner_id, method="prex",
-                               amount=540, status="pending"),
+                               amount=540, units=3, status="pending"),
             ])
             db.session.commit()
         self.client.post(f"/area-privada/ventas/{auction_id}/pago",
@@ -1771,6 +1779,63 @@ class PrivateAreaTest(unittest.TestCase):
                 Auction.query.filter_by(title="Artículo republicado otra vez").one().is_active
             )
 
+    def test_republishing_uses_only_the_units_left_after_a_paid_sale(self):
+        self.login()
+        self.create_lot("STOCK-01", quantity="10")
+        self.create_lot("STOCK-02", quantity="2")
+        now = datetime.now(timezone.utc).replace(tzinfo=None)
+        with self.app.app_context():
+            user = User(username="stock", email="stock@example.test")
+            user.set_password("safe-password")
+            db.session.add(user)
+            db.session.flush()
+            first, second = Auction.query.order_by(Auction.id).all()
+            for auction, units in ((first, 3), (second, 2)):
+                auction.starts_at = now - timedelta(days=2)
+                auction.closes_at = now - timedelta(days=1)
+                db.session.add_all([
+                    Bid(auction=auction, user_id=user.id, amount=100),
+                    AuctionPayment(auction=auction, user_id=user.id, method="prex",
+                                   amount=360, units=units, status="paid"),
+                ])
+            db.session.commit()
+            first_id, second_id, group_id = first.id, second.id, first.group_id
+
+        url = f"/area-privada/grupos/{group_id}/lotes/republicar"
+        selection = {
+            "csrf_token": self.csrf_token(),
+            "auction_ids": [str(first_id), str(second_id)],
+        }
+        chooser = self.client.post(url, data=selection).get_data(as_text=True)
+        self.assertIn("quedan 7 de 10", chooser)
+        self.assertIn("vendido completo): STOCK-02", chooser)
+        self.assertNotIn(f'name="quantity_{second_id}"', chooser)
+
+        closes_on = (datetime.now(ZoneInfo("America/Montevideo")).date() + timedelta(days=2)).isoformat()
+        confirm = {**selection, "confirm": "1",
+                   f"closes_on_{first_id}": closes_on, f"closes_on_{second_id}": closes_on}
+        self.client.post(url, data={**confirm, f"quantity_{first_id}": "8"})
+        with self.app.app_context():
+            self.assertEqual(Auction.query.count(), 2)
+
+        self.client.post(url, data={**confirm, f"quantity_{first_id}": "7"})
+        with self.app.app_context():
+            self.assertEqual(Auction.query.count(), 3)
+            self.assertEqual(Auction.query.order_by(Auction.id.desc()).first().quantity, 7)
+
+    def test_private_panel_search_matches_number_and_words_ignoring_accents(self):
+        self.login()
+        self.create_lot("LOTE-77", title="Lámpara antigua", description="Bronce macizo")
+        self.create_lot("LOTE-88", title="Mesa", description="Roble")
+
+        for query in ("lote-77", "lampara", "BRONCE antigua"):
+            page = self.client.get("/area-privada/panel", query_string={"q": query}).get_data(as_text=True)
+            self.assertIn("Lámpara antigua", page)
+            self.assertNotIn("Roble", page)
+            self.assertNotIn("<strong>Mesa</strong>", page)
+        page = self.client.get("/area-privada/panel?q=inexistente").get_data(as_text=True)
+        self.assertIn("No se encontraron lotes.", page)
+
     def test_bulk_relaunch_shows_one_row_per_lot_and_retains_previous_rounds(self):
         self.login()
         self.create_lot("BULK-01")
@@ -1785,11 +1850,45 @@ class PrivateAreaTest(unittest.TestCase):
             bulk_ids = [auction.id for auction in originals]
             group_id = originals[0].group_id
 
-        bulk_response = self.client.post(
-            f"/area-privada/grupos/{group_id}/lotes/republicar",
+        relaunch_url = f"/area-privada/grupos/{group_id}/lotes/republicar"
+        selection = {
+            "csrf_token": self.csrf_token(),
+            "auction_ids": [str(value) for value in bulk_ids],
+        }
+        chooser = self.client.post(relaunch_url, data=selection).get_data(as_text=True)
+        today = datetime.now(ZoneInfo("America/Montevideo")).date()
+        for auction_id in bulk_ids:
+            self.assertIn(f'name="closes_on_{auction_id}"', chooser)
+        self.assertIn("30 días · cierra", chooser)
+        self.assertNotIn("31 días", chooser)
+
+        too_long = self.client.post(
+            relaunch_url,
             data={
-                "csrf_token": self.csrf_token(),
-                "auction_ids": [str(value) for value in bulk_ids],
+                **selection,
+                "confirm": "1",
+                f"closes_on_{bulk_ids[0]}": (today + timedelta(days=5)).isoformat(),
+                f"closes_on_{bulk_ids[1]}": (today + timedelta(days=31)).isoformat(),
+            },
+            follow_redirects=True,
+        )
+        self.assertIn("Elegí un plazo de 1 a 30 días", too_long.get_data(as_text=True))
+        with self.app.app_context():
+            self.assertEqual(Auction.query.count(), 2)
+
+        chosen_dates = {
+            bulk_ids[0]: today + timedelta(days=5),
+            bulk_ids[1]: today + timedelta(days=30),
+        }
+        bulk_response = self.client.post(
+            relaunch_url,
+            data={
+                **selection,
+                "confirm": "1",
+                **{
+                    f"closes_on_{auction_id}": value.isoformat()
+                    for auction_id, value in chosen_dates.items()
+                },
             },
             follow_redirects=True,
         )
@@ -1808,6 +1907,11 @@ class PrivateAreaTest(unittest.TestCase):
             self.assertEqual({auction.lot_identity_id for auction in republished}, set(bulk_ids))
             for auction in republished:
                 self.assertTrue(auction.is_active)
+                self.assertEqual(
+                    auction.closes_at_montevideo.date(),
+                    chosen_dates[auction.lot_identity_id],
+                )
+                self.assertEqual(auction.closes_at_montevideo.hour, 22)
 
             republished[0].starts_at = now - timedelta(days=2)
             republished[0].closes_at = now - timedelta(days=1)
@@ -2066,7 +2170,7 @@ class PrivateAreaTest(unittest.TestCase):
         self.login_user("auto-new")
         page = self.client.get(f"/subasta/{auction_id}").get_data(as_text=True)
         self.assertIn("por unidad", page)
-        self.assertIn("Total de la oferta por 3 unidades", page)
+        self.assertIn("Pagás este precio por cada unidad", page)
         response = self.client.post(
             f"/subasta/{auction_id}/ofertar",
             data={"csrf_token": self.csrf_token(), "expected_bid_id": str(bid_id)},
@@ -2716,15 +2820,29 @@ class PrivateAreaTest(unittest.TestCase):
         dashboard = self.client.get("/cuenta")
         self.assertIn(b"Subastas que gan\xc3\xa9", dashboard.data)
         self.assertIn(b"Art\xc3\xadculo P-01", dashboard.data)
-        self.assertIn(b"$U 540.00", dashboard.data)
+        self.assertIn("Elegí cuántas unidades llevás (hasta 3)".encode(), dashboard.data)
+        self.assertNotIn(b"$U 540.00", dashboard.data)
 
-        payment_page = self.client.get(f"/cuenta/subasta/{auction_id}/pagar")
+        payment_url = f"/cuenta/subasta/{auction_id}/pagar"
+        choose_page = self.client.get(payment_url)
+        self.assertIn(b'name="units"', choose_page.data)
+        self.assertNotIn(b"Transferencia bancaria", choose_page.data)
+        for units in ("", "0", "4", "1.5"):
+            response = self.client.post(
+                payment_url,
+                data={"csrf_token": self.csrf_token(), "method": "prex", "units": units},
+            )
+            self.assertEqual(response.status_code, 302)
+        with self.app.app_context():
+            self.assertEqual(AuctionPayment.query.count(), 0)
+
+        payment_page = self.client.get(f"{payment_url}?units=2")
         self.assertNotIn(b"Tarjeta de cr\xc3\xa9dito o d\xc3\xa9bito", payment_page.data)
         self.assertIn(b"Transferencia bancaria", payment_page.data)
         self.assertIn(b"001901236", payment_page.data)
         self.assertIn(b"JUAN MARTINEZ", payment_page.data)
         self.assertIn(b"1224579", payment_page.data)
-        self.assertIn(b"$U 540.00", payment_page.data)
+        self.assertIn(b"$U 360.00", payment_page.data)
         self.assertIn("deberás completar la transferencia", payment_page.get_data(as_text=True))
 
         response = self.client.post(
@@ -2732,6 +2850,7 @@ class PrivateAreaTest(unittest.TestCase):
             data={
                 "csrf_token": self.csrf_token(),
                 "method": "brou_transfer",
+                "units": "2",
             },
             follow_redirects=False,
         )
@@ -2741,15 +2860,16 @@ class PrivateAreaTest(unittest.TestCase):
             payment = AuctionPayment.query.one()
             self.assertEqual(payment.method, "brou_transfer")
             self.assertEqual(payment.status, "pending")
-            self.assertEqual(payment.amount, Decimal("540.00"))
+            self.assertEqual((payment.amount, payment.units), (Decimal("360.00"), 2))
         self.purchase_notification.assert_called_once()
         self.assertIn(
-            "Total: $U 540.00", self.purchase_notification.call_args.args[1]
+            "Unidades: 2 de 3\nTotal: $U 360.00",
+            self.purchase_notification.call_args.args[1],
         )
 
         response = self.client.post(
             f"/cuenta/subasta/{auction_id}/pagar",
-            data={"csrf_token": self.csrf_token(), "method": "prex"},
+            data={"csrf_token": self.csrf_token(), "method": "prex", "units": "3"},
         )
         self.assertEqual(response.status_code, 303)
         self.assertEqual(response.headers["Location"], "https://www.prex.com.uy/")
@@ -2757,12 +2877,13 @@ class PrivateAreaTest(unittest.TestCase):
             payment = AuctionPayment.query.one()
             self.assertEqual(payment.method, "prex")
             self.assertEqual(payment.status, "pending")
-            self.assertEqual(payment.amount, Decimal("540.00"))
-        self.purchase_notification.assert_called_once()
+            self.assertEqual((payment.amount, payment.units), (Decimal("540.00"), 3))
+        # A new quantity changes the amount, so the business is told again.
+        self.assertEqual(self.purchase_notification.call_count, 2)
 
         response = self.client.post(
             f"/cuenta/subasta/{auction_id}/pagar",
-            data={"csrf_token": self.csrf_token(), "method": "https://evil.example/"},
+            data={"csrf_token": self.csrf_token(), "method": "https://evil.example/", "units": "3"},
         )
         self.assertNotEqual(response.headers.get("Location"), "https://evil.example/")
         with self.app.app_context():

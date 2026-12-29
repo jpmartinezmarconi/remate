@@ -14,6 +14,8 @@ class AuctionPayment(db.Model):
     method = db.Column(db.String(24), nullable=False)
     status = db.Column(db.String(24), nullable=False, default="pending")
     amount = db.Column(db.Numeric(22, 2), nullable=False)
+    # Units the winner takes; only set for lots sold per unit.
+    units = db.Column(db.Integer, nullable=True)
     created_at = db.Column(
         db.DateTime(timezone=True),
         nullable=False,

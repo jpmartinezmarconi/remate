@@ -8,6 +8,7 @@ from io import BytesIO, StringIO
 from functools import wraps
 import smtplib
 import ssl
+import unicodedata
 from urllib.parse import urljoin
 from zoneinfo import ZoneInfo
 
@@ -32,6 +33,7 @@ from cloudinary.exceptions import Error as CloudinaryError
 from app.auction_reminders import _mail_configuration, send_due_auction_outbid_notifications
 from app.database import db
 from app.money import CURRENCY_SYMBOLS
+from app.payments import auction_payment_breakdown, awarded_units
 from app.mail_message import transactional_message
 from app.photo_storage import discard_uploaded_photos, upload_photo
 from models.auction import Auction
@@ -45,7 +47,7 @@ from models.auction_payment import AuctionPayment
 from models.bid import Bid
 from models.user import User
 from .security import csrf_protect
-from .account import _winning_amount
+from .account import _parse_units, _winning_amount
 
 
 private_area_bp = Blueprint("private_area", __name__, url_prefix="/area-privada")
@@ -65,6 +67,15 @@ def _closing_datetime(closes_on: str) -> datetime:
     closing_date = datetime.strptime(closes_on, "%Y-%m-%d").date()
     local_close = datetime.combine(closing_date, time(hour=22), tzinfo=URUGUAY_TZ)
     return local_close.astimezone(timezone.utc).replace(tzinfo=None)
+
+
+def _exceeds_max_closing_date(starts_at: datetime, closes_at: datetime) -> bool:
+    # Online lots always close at 22:00, so the limit counts Uruguay calendar days.
+    start_date, close_date = (
+        value.replace(tzinfo=timezone.utc).astimezone(URUGUAY_TZ).date()
+        for value in (starts_at, closes_at)
+    )
+    return close_date - start_date > MAX_AUCTION_DURATION
 
 
 def _local_datetime(value: str) -> datetime:
@@ -207,6 +218,48 @@ def logout():
     return redirect(url_for("private_area.login"))
 
 
+def _relaunch_stock(auction: Auction) -> tuple[int | None, int | None, str]:
+    """Return (hard limit, suggested quantity, note) for republishing a lot.
+
+    Only a paid sale limits the quantity: an unpaid winner may never complete it.
+    """
+    lot_id = auction.lot_identity_id or auction.id
+    latest = (
+        Auction.query.filter(
+            or_(Auction.id == lot_id, Auction.lot_identity_id == lot_id)
+        )
+        .order_by(Auction.created_at.desc(), Auction.id.desc())
+        .first()
+    )
+    total = latest.quantity
+    if not latest.bid_count:
+        return None, total, ""
+    payment = AuctionPayment.query.filter_by(auction_id=latest.id).first()
+    if payment is None:
+        return None, None, f"Hubo ganador y todavía no registró la compra (había {total})."
+    sold = total
+    if latest.sale_mode == "units":
+        sold = awarded_units(total, latest.sale_mode, payment.units)
+    if payment.status == "paid":
+        remaining = max(total - (total if sold is None else sold), 0)
+        return remaining, remaining, f"Venta pagada: quedan {remaining} de {total}."
+    if sold is None:
+        return None, None, f"El ganador todavía no eligió la cantidad (había {total})."
+    return None, total - sold or None, f"Pago pendiente por {sold} de {total}."
+
+
+def _search_text(value: str) -> str:
+    decomposed = unicodedata.normalize("NFKD", value.casefold())
+    return "".join(char for char in decomposed if not unicodedata.combining(char))
+
+
+def _matches_search(auction: Auction, words: list[str]) -> bool:
+    text = _search_text(
+        f"{auction.display_lot_number} {auction.title} {auction.description}"
+    )
+    return all(word in text for word in words)
+
+
 @private_area_bp.get("/panel")
 @private_area_required
 def dashboard():
@@ -216,6 +269,19 @@ def dashboard():
     for auction in auctions:
         lot_id = auction.lot_identity_id or auction.id
         lots_by_group[auction.group_id].setdefault(lot_id, []).append(auction)
+    search = request.args.get("q", "").strip()
+    listed_groups = groups
+    if search:
+        words = _search_text(search).split()
+        lots_by_group = {
+            group_id: {
+                lot_id: rounds
+                for lot_id, rounds in lots.items()
+                if any(_matches_search(auction, words) for auction in rounds)
+            }
+            for group_id, lots in lots_by_group.items()
+        }
+        listed_groups = [group for group in groups if lots_by_group[group.id]]
     visible_lot_count = sum(len(lots) for lots in lots_by_group.values())
     photo_counts = dict(
         db.session.query(AuctionImage.auction_id, func.count(AuctionImage.id))
@@ -228,6 +294,8 @@ def dashboard():
         visible_lot_count=visible_lot_count,
         photo_counts=photo_counts,
         groups=groups,
+        listed_groups=listed_groups,
+        search=search,
         min_start_time=(
             (datetime.now(timezone.utc) + timedelta(minutes=1))
             .astimezone(URUGUAY_TZ)
@@ -325,24 +393,29 @@ def export_sales():
         return redirect(url_for("private_area.sales"))
     payments = _sale_payments(auction_ids)
     totals = {}
+    units = {}
     for bid in sales:
         auction = bid.auction
-        multiplier = auction.quantity if auction.sale_mode == "units" else 1
-        totals[auction.id] = (
-            Decimal(bid.amount) * multiplier
-            * (Decimal("1") + Decimal(auction.commission_percent) / Decimal("100"))
-        ).quantize(Decimal("0.01"))
+        payment = payments.get(auction.id)
+        units[auction.id] = awarded_units(
+            auction.quantity, auction.sale_mode, payment.units if payment else None
+        )
+        totals[auction.id] = None if units[auction.id] is None else auction_payment_breakdown(
+            bid.amount, units[auction.id], auction.sale_mode, auction.commission_percent
+        )[2]
 
     if action == "print":
         response = current_app.make_response(render_template(
-            "private_sales_print.html", sales=sales, payments=payments, totals=totals
+            "private_sales_print.html", sales=sales, payments=payments, totals=totals,
+            units=units,
         ))
     else:
         output = StringIO(newline="")
         writer = csv.writer(output, delimiter=";")
         writer.writerow(["Cierre (Uruguay)", "Grupo", "Lote", "Artículo", "Modalidad",
                          "Cantidad", "Oferta ganadora", "Moneda", "Comisión (%)",
-                         "Total con comisión", "Adjudicado a", "Correo", "Teléfono", "Pago"])
+                         "Total con comisión", "Adjudicado a", "Correo", "Teléfono", "Pago",
+                         "Unidades adjudicadas"])
         for bid in sales:
             auction = bid.auction
             payment = payments.get(auction.id)
@@ -355,6 +428,7 @@ def export_sales():
                 _csv_text(bid.bidder.full_name or bid.bidder.username),
                 _csv_text(bid.bidder.email), _csv_text(bid.bidder.phone),
                 "Pagado" if payment and payment.status == "paid" else "Pendiente",
+                (units[auction.id] or "A elegir") if auction.sale_mode == "units" else "",
             ])
         response = send_file(
             BytesIO(output.getvalue().encode("utf-8-sig")), mimetype="text/csv",
@@ -389,16 +463,29 @@ def update_sale_payment(auction_id: int):
     if status not in {"paid", "pending"}:
         abort(400)
     payment = AuctionPayment.query.filter_by(auction_id=auction.id).first()
+    units = payment.units if payment else None
+    if auction.sale_mode == "units" and units is None:
+        units = (
+            1 if auction.quantity == 1
+            else _parse_units(request.form.get("units", ""), auction)
+        )
+        if units is None:
+            flash(f"Indicá cuántas unidades lleva (de 1 a {auction.quantity}).", "warning")
+            return redirect(url_for("private_area.sales"))
     if payment is None:
         payment = AuctionPayment(
             auction=auction,
             user_id=winner.user_id,
             method="not_specified",
-            amount=_winning_amount(auction),
+            amount=_winning_amount(auction, units),
+            units=units,
             status=status,
         )
         db.session.add(payment)
     else:
+        if payment.units != units:
+            payment.units = units
+            payment.amount = _winning_amount(auction, units)
         payment.status = status
     db.session.commit()
     flash("El estado de pago se actualizó correctamente.", "success")
@@ -620,8 +707,7 @@ def create_auction():
         except ValueError:
             flash("Ingresá una fecha de cierre válida.", "danger")
             return redirect(url_for("private_area.dashboard"))
-        duration = closes_at - starts_at
-        if duration < timedelta(hours=1) or duration > MAX_AUCTION_DURATION:
+        if closes_at - starts_at < timedelta(hours=1) or _exceeds_max_closing_date(starts_at, closes_at):
             flash("La duración debe estar entre 1 hora y 30 días.", "danger")
             return redirect(url_for("private_area.dashboard"))
 
@@ -689,6 +775,9 @@ def edit_auction(auction_id: int):
     relaunch_closes_on = (
         relaunch_starts_at.astimezone(URUGUAY_TZ).date() + timedelta(days=2)
     ).isoformat()
+    stock_limit, stock_default, stock_note = (
+        _relaunch_stock(auction) if can_relaunch else (None, None, "")
+    )
     if request.method == "GET":
         return render_template(
             "private_auction_edit.html",
@@ -696,6 +785,9 @@ def edit_auction(auction_id: int):
             groups=groups,
             has_history=has_history,
             can_relaunch=can_relaunch,
+            stock_limit=stock_limit,
+            stock_default=stock_default,
+            stock_note=stock_note,
             relaunch_starts_at=relaunch_starts_at.astimezone(URUGUAY_TZ).strftime(
                 "%Y-%m-%dT%H:%M"
             ),
@@ -763,6 +855,9 @@ def edit_auction(auction_id: int):
         if quantity < 1 or quantity > 2147483647:
             flash("La cantidad debe ser un número entero positivo válido.", "danger")
             return redirect(url_for("private_area.edit_auction", auction_id=auction.id))
+        if stock_limit is not None and quantity > stock_limit:
+            flash(f"No se puede republicar esa cantidad. {stock_note}", "danger")
+            return redirect(url_for("private_area.edit_auction", auction_id=auction.id))
 
         now_utc = datetime.now(timezone.utc).replace(tzinfo=None)
         if start_mode == "now":
@@ -787,8 +882,9 @@ def edit_auction(auction_id: int):
         except ValueError:
             flash("Ingresá una fecha de cierre válida.", "danger")
             return redirect(url_for("private_area.edit_auction", auction_id=auction.id))
-        duration = closes_at_utc - starts_at_utc
-        if duration < timedelta(hours=1) or duration > MAX_AUCTION_DURATION:
+        if closes_at_utc - starts_at_utc < timedelta(hours=1) or _exceeds_max_closing_date(
+            starts_at_utc, closes_at_utc
+        ):
             flash("La duración debe estar entre 1 hora y 30 días.", "danger")
             return redirect(url_for("private_area.edit_auction", auction_id=auction.id))
 
@@ -957,7 +1053,9 @@ def edit_auction(auction_id: int):
         if auction.is_in_person and duration > MAX_AUCTION_DURATION:
             flash("La duración no puede superar los 30 días.", "danger")
             return redirect(url_for("private_area.edit_auction", auction_id=auction.id))
-        if not auction.is_in_person and (duration < timedelta(hours=1) or duration > MAX_AUCTION_DURATION):
+        if not auction.is_in_person and (
+            duration < timedelta(hours=1) or _exceeds_max_closing_date(starts_at, closes_at)
+        ):
             flash("La duración debe estar entre 1 hora y 30 días.", "danger")
             return redirect(url_for("private_area.edit_auction", auction_id=auction.id))
 
@@ -1167,8 +1265,6 @@ def relaunch_group_auctions(group_id: int):
         return redirect(url_for("private_area.dashboard"))
 
     now_utc = datetime.now(timezone.utc).replace(tzinfo=None)
-    closes_at_utc = now_utc + timedelta(days=2)
-    relaunches = []
     for auction in auctions:
         if auction.is_in_person:
             flash("Los lotes de subasta en local no se pueden republicar online.", "danger")
@@ -1197,6 +1293,55 @@ def relaunch_group_auctions(group_id: int):
             )
             return redirect(url_for("private_area.dashboard"))
 
+    stock = {auction.id: _relaunch_stock(auction) for auction in auctions}
+    sold_out = [auction for auction in auctions if stock[auction.id][0] == 0]
+    if sold_out:
+        numbers = ", ".join(auction.display_lot_number for auction in sold_out)
+        flash(f"Sin unidades para republicar (vendido completo): {numbers}.", "warning")
+        auctions = [auction for auction in auctions if auction not in sold_out]
+        if not auctions:
+            return redirect(url_for("private_area.dashboard"))
+
+    today = datetime.now(URUGUAY_TZ).date()
+    closing_options = {
+        (today + timedelta(days=days)).isoformat(): days
+        for days in range(1, MAX_AUCTION_DURATION.days + 1)
+    }
+    if request.form.get("confirm") != "1":
+        return render_template(
+            "private_relaunch.html",
+            group=group,
+            auctions=auctions,
+            stock=stock,
+            closing_options=[
+                (value, days, (today + timedelta(days=days)).strftime("%d/%m/%Y"))
+                for value, days in closing_options.items()
+            ],
+            default_days=2,
+        )
+    closing_dates = {
+        auction.id: request.form.get(f"closes_on_{auction.id}", "")
+        for auction in auctions
+    }
+    if any(value not in closing_options for value in closing_dates.values()):
+        flash("Elegí un plazo de 1 a 30 días para cada lote.", "danger")
+        return redirect(url_for("private_area.dashboard"))
+
+    quantities = {}
+    for auction in auctions:
+        limit, default, _note = stock[auction.id]
+        raw = request.form.get(f"quantity_{auction.id}") or str(default or "")
+        quantity = int(raw) if raw.isascii() and raw.isdigit() and len(raw) <= 10 else 0
+        if not 1 <= quantity <= (auction.quantity if limit is None else limit):
+            flash(
+                f"Revisá la cantidad a republicar del lote {auction.display_lot_number}.",
+                "danger",
+            )
+            return redirect(url_for("private_area.dashboard"))
+        quantities[auction.id] = quantity
+
+    relaunches = []
+    for auction in auctions:
         copied_photos = [
             AuctionImage(
                 filename=photo.filename,
@@ -1219,11 +1364,11 @@ def relaunch_group_auctions(group_id: int):
             current_price=starting_price,
             currency=auction.currency,
             commission_percent=auction.commission_percent,
-            quantity=auction.quantity,
+            quantity=quantities[auction.id],
             sale_mode=auction.sale_mode,
             featured_on_home=False,
             starts_at=now_utc,
-            closes_at=closes_at_utc,
+            closes_at=_closing_datetime(closing_dates[auction.id]),
             photos=copied_photos,
         )
         db.session.add(relaunch)
