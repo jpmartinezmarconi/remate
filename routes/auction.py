@@ -400,6 +400,9 @@ def toggle_auction_reminder(auction_id: int):
 @login_required
 @csrf_protect
 def place_bid(auction_id: int):
+    if not g.current_user.identity_approved:
+        flash("Enviá tu documento por WhatsApp y esperá su aprobación antes de ofertar.", "warning")
+        return redirect(url_for("account.dashboard"))
     if not g.current_user.profile_complete:
         flash("Completá tus datos personales y de envío antes de ofertar.", "warning")
         return redirect(url_for("account.dashboard"))

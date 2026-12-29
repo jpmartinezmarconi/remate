@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="es-UY">
   <head>
-    {% if request.blueprint != "private_area" and request.endpoint != "auth.reset_password" %}
+    {% if request.blueprint != "private_area" and request.endpoint not in ("auth.reset_password", "auth.verify_email", "account.dashboard") %}
     <script>
       (function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':
       new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],
@@ -19,7 +19,7 @@
     {% block head %}{% endblock %}
   </head>
   <body>
-    {% if request.blueprint != "private_area" and request.endpoint != "auth.reset_password" %}
+    {% if request.blueprint != "private_area" and request.endpoint not in ("auth.reset_password", "auth.verify_email", "account.dashboard") %}
     <noscript><iframe src="https://www.googletagmanager.com/ns.html?id=GTM-5MZNPK2F"
     height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
     {% endif %}

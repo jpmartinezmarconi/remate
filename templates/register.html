@@ -2,7 +2,7 @@
 {% block title %}Crear cuenta · Remate Martínez Online{% endblock %}
 {% block content %}
 <section class="container auth-wrap py-5"><div class="auth-card mx-auto">
-  <span class="eyebrow text-clay">TU PRÓXIMO REMATE EMPIEZA ACÁ</span><h1 class="h2 mt-2 mb-2">Creá tu cuenta</h1><p class="text-secondary mb-4">Registrate para ofertar en los lotes que te interesan.</p>
+  <span class="eyebrow text-clay">TU PRÓXIMO REMATE EMPIEZA ACÁ</span><h1 class="h2 mt-2 mb-2">Creá tu cuenta</h1><p class="text-secondary mb-4">Para ofertar, confirmá tu correo y enviá una foto de tu documento por WhatsApp. Un administrador revisará tu identidad antes de habilitar tus compras.</p>
   <form method="post" novalidate><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <div class="mb-3"><label for="username" class="form-label">Nombre de usuario</label><input id="username" name="username" class="form-control form-control-lg" autocomplete="username" minlength="3" maxlength="80" required value="{{ request.form.get('username', '') }}"></div>
     <div class="mb-3"><label for="full-name" class="form-label">Nombre completo</label><input id="full-name" name="full_name" class="form-control form-control-lg" autocomplete="name" maxlength="160" required value="{{ request.form.get('full_name', '') }}"></div>

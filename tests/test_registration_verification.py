@@ -1,0 +1,254 @@
+from datetime import datetime, timedelta, timezone
+from html.parser import HTMLParser
+import importlib
+import smtplib
+import unittest
+from unittest.mock import patch
+from urllib.parse import parse_qs, urlsplit
+
+from alembic.migration import MigrationContext
+from alembic.operations import Operations
+from sqlalchemy import create_engine, text
+
+from app import create_app
+from app.database import db
+from models.auction import Auction
+from models.auction_group import AuctionGroup
+from models.bid import Bid
+from models.user import User
+
+
+class LinkParser(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.links = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "a":
+            self.links.append(dict(attrs).get("href", ""))
+
+
+class VerificationConfig:
+    TESTING = True
+    SECRET_KEY = "verification-test-key"
+    PRIVATE_AREA_PASSWORD = "private-test-password"
+    SMTP_HOST = "smtp.example.test"
+    SMTP_PORT = 587
+    SMTP_USERNAME = "sender@example.test"
+    SMTP_PASSWORD = "smtp-password"
+    SMTP_FROM_EMAIL = "sender@example.test"
+    PUBLIC_BASE_URL = "https://remate.example.test"
+    SQLALCHEMY_DATABASE_URI = "sqlite://"
+    SQLALCHEMY_TRACK_MODIFICATIONS = False
+
+
+class RegistrationVerificationTest(unittest.TestCase):
+    def setUp(self):
+        self.app = create_app(VerificationConfig)
+        self.client = self.app.test_client()
+        with self.app.app_context():
+            db.create_all()
+        self.client.get("/auth/registro")
+
+    def tearDown(self):
+        with self.app.app_context():
+            db.session.remove()
+            db.drop_all()
+
+    def csrf(self):
+        with self.client.session_transaction() as session:
+            return session["csrf_token"]
+
+    def register(self):
+        return self.client.post("/auth/registro", data={
+            "csrf_token": self.csrf(), "username": "cliente",
+            "full_name": "Nombre Cliente", "email": "cliente@example.test",
+            "phone": "099123456", "shipping_address": "Calle 123",
+            "city": "Montevideo", "postal_code": "11100", "password": "password123",
+        }, follow_redirects=True)
+
+    def login(self):
+        return self.client.post("/auth/ingresar", data={
+            "csrf_token": self.csrf(), "identity": "cliente", "password": "password123",
+        }, follow_redirects=True)
+
+    def verification_path(self, smtp):
+        message = smtp.return_value.__enter__.return_value.send_message.call_args.args[0]
+        url = next(line for line in message.get_content().splitlines() if line.startswith("https://"))
+        self.assertEqual(message["To"], "cliente@example.test")
+        return urlsplit(url).path
+
+    @patch("routes.auth.smtplib.SMTP")
+    def test_registration_verification_whatsapp_and_manual_approval(self, smtp):
+        response = self.register()
+        self.assertIn("Confirmá tu correo", response.get_data(as_text=True))
+        path = self.verification_path(smtp)
+        self.login()
+        with self.client.session_transaction() as session:
+            self.assertNotIn("user_id", session)
+        self.assertEqual(smtp.call_count, 1)
+
+        page = self.client.get(path)
+        self.assertEqual(page.headers["Referrer-Policy"], "no-referrer")
+        self.assertNotIn("GTM-5MZNPK2F", page.get_data(as_text=True))
+        with self.app.app_context():
+            self.assertFalse(User.query.one().email_verified)
+        self.assertEqual(self.client.post(path).status_code, 400)
+        verified = self.client.post(path, data={"csrf_token": self.csrf()})
+        html = verified.get_data(as_text=True)
+        self.assertIn("Correo confirmado", html)
+        self.assertIn("Adjuntá la foto", html)
+        parser = LinkParser()
+        parser.feed(html)
+        whatsapp_url = next(
+            link for link in parser.links if link.startswith("https://wa.me/59896164645?")
+        )
+        parsed_url = urlsplit(whatsapp_url)
+        self.assertEqual(parsed_url.path, "/59896164645")
+        message = parse_qs(parsed_url.query)["text"][0]
+        for value in ("Nombre Cliente", "cliente", "099123456", "cliente@example.test"):
+            self.assertIn(value, message)
+        self.assertIn("no es válido", self.client.get(path, follow_redirects=True).get_data(as_text=True))
+
+        self.login()
+        with self.app.app_context():
+            user = User.query.one()
+            user_id = user.id
+            group = AuctionGroup(name="Prueba")
+            auction = Auction(
+                title="Lote", description="Descripción", sales_group=group,
+                starting_price=100, starts_at=datetime.now(timezone.utc) - timedelta(hours=1),
+                closes_at=datetime.now(timezone.utc) + timedelta(hours=1),
+            )
+            db.session.add(auction)
+            db.session.commit()
+            auction_id = auction.id
+        blocked_bid = self.client.post(f"/subasta/{auction_id}/ofertar", data={
+            "csrf_token": self.csrf(), "amount": "100",
+        }, follow_redirects=True)
+        self.assertIn("esperá la revisión", blocked_bid.get_data(as_text=True))
+        blocked_payment = self.client.post(f"/cuenta/subasta/{auction_id}/pagar", data={
+            "csrf_token": self.csrf(), "method": "brou_transfer",
+        })
+        self.assertEqual(blocked_payment.location, "/cuenta")
+        with self.app.app_context():
+            self.assertEqual(Bid.query.count(), 0)
+
+        unauthorized = self.client.post(f"/area-privada/clientes/{user_id}/aprobar-identidad", data={
+            "csrf_token": self.csrf(),
+        })
+        self.assertIn("/area-privada", unauthorized.location)
+        self.client.post("/area-privada", data={
+            "csrf_token": self.csrf(), "password": "private-test-password",
+        })
+        self.client.post(f"/area-privada/clientes/{user_id}/aprobar-identidad", data={
+            "csrf_token": self.csrf(),
+        })
+        with self.app.app_context():
+            self.assertTrue(db.session.get(User, user_id).identity_approved)
+        with patch("routes.auction.send_business_notification"):
+            self.client.post(f"/subasta/{auction_id}/ofertar", data={
+                "csrf_token": self.csrf(), "amount": "100",
+            })
+        with self.app.app_context():
+            self.assertEqual(Bid.query.count(), 1)
+
+    @patch("routes.auth.smtplib.SMTP")
+    def test_failed_email_can_be_resent_and_old_link_expires(self, smtp):
+        smtp.side_effect = smtplib.SMTPException("failure")
+        self.assertIn("No se pudo enviar", self.register().get_data(as_text=True))
+        smtp.side_effect = None
+        self.assertIn("Confirmá tu correo", self.login().get_data(as_text=True))
+        path = self.verification_path(smtp)
+        with patch("routes.auth.EMAIL_VERIFICATION_MAX_AGE", -1):
+            self.assertIn("ya venció", self.client.get(path, follow_redirects=True).get_data(as_text=True))
+        with self.app.app_context():
+            self.assertFalse(User.query.one().email_verified)
+
+    @patch("routes.auth.smtplib.SMTP")
+    def test_email_change_requires_reverification(self, smtp):
+        self.register()
+        path = self.verification_path(smtp)
+        self.client.get(path)
+        self.client.post(path, data={"csrf_token": self.csrf()})
+        self.login()
+        response = self.client.post("/cuenta/perfil", data={
+            "csrf_token": self.csrf(), "full_name": "Nombre Cliente",
+            "email": "nuevo@example.test", "phone": "099123456",
+            "shipping_address": "Calle 123", "city": "Montevideo", "postal_code": "11100",
+        }, follow_redirects=True)
+        self.assertIn("Confirmá tu correo", response.get_data(as_text=True))
+        with self.app.app_context():
+            user = User.query.one()
+            self.assertFalse(user.email_verified)
+            self.assertEqual(user.email, "nuevo@example.test")
+        self.assertEqual(smtp.return_value.__enter__.return_value.send_message.call_args.args[0]["To"], "nuevo@example.test")
+        self.assertIn("no es válido", self.client.get(path, follow_redirects=True).get_data(as_text=True))
+        with self.client.session_transaction() as session:
+            self.assertNotIn("user_id", session)
+
+    @patch("routes.auth.smtplib.SMTP")
+    def test_unverified_customer_cannot_be_approved(self, smtp):
+        self.register()
+        with self.app.app_context():
+            user_id = User.query.one().id
+        self.client.post("/area-privada", data={
+            "csrf_token": self.csrf(), "password": "private-test-password",
+        })
+        response = self.client.post(f"/area-privada/clientes/{user_id}/aprobar-identidad", data={
+            "csrf_token": self.csrf(),
+        }, follow_redirects=True)
+        self.assertIn("debe confirmar su correo", response.get_data(as_text=True))
+        with self.app.app_context():
+            self.assertFalse(db.session.get(User, user_id).identity_approved)
+
+    @patch("routes.auth.smtplib.SMTP")
+    def test_pending_verifications_are_visible_in_private_area(self, smtp):
+        self.register()
+        path = self.verification_path(smtp)
+        self.assertEqual(self.client.get("/area-privada/clientes").status_code, 302)
+        self.client.post("/area-privada", data={
+            "csrf_token": self.csrf(), "password": "private-test-password",
+        })
+        dashboard = self.client.get("/area-privada/panel").get_data(as_text=True)
+        self.assertIn("Verificaciones pendientes (1)", dashboard)
+        page = self.client.get("/area-privada/clientes").get_data(as_text=True)
+        pending_section = page.split('id="verificaciones-pendientes"', 1)[1].split("</section>", 1)[0]
+        self.assertIn("Nombre Cliente", pending_section)
+        self.assertIn("Correo pendiente de confirmación", pending_section)
+        self.assertNotIn("Aprobar identidad", pending_section)
+
+        self.client.get(path)
+        self.client.post(path, data={"csrf_token": self.csrf()})
+        page = self.client.get("/area-privada/clientes").get_data(as_text=True)
+        pending_section = page.split('id="verificaciones-pendientes"', 1)[1].split("</section>", 1)[0]
+        self.assertIn("Documento pendiente de revisión", pending_section)
+        self.assertIn("Aprobar identidad", pending_section)
+        with self.app.app_context():
+            user_id = User.query.one().id
+        self.client.post(f"/area-privada/clientes/{user_id}/aprobar-identidad", data={
+            "csrf_token": self.csrf(),
+        })
+        self.assertIn("Verificaciones pendientes (0)", self.client.get("/area-privada/panel").get_data(as_text=True))
+        page = self.client.get("/area-privada/clientes").get_data(as_text=True)
+        self.assertIn("No hay verificaciones pendientes", page)
+
+    def test_migration_preserves_existing_customers(self):
+        migration = importlib.import_module(
+            "MiProyecto.migrations.versions.8d4a9f6c2b71_verify_customer_identity"
+        )
+        engine = create_engine("sqlite://")
+        self.addCleanup(engine.dispose)
+        with engine.begin() as connection:
+            connection.execute(text('CREATE TABLE "user" (id INTEGER PRIMARY KEY)'))
+            connection.execute(text('INSERT INTO "user" (id) VALUES (1)'))
+            with Operations.context(MigrationContext.configure(connection)):
+                migration.upgrade()
+            row = connection.execute(text(
+                'SELECT email_verified, identity_approved FROM "user" WHERE id = 1'
+            )).one()
+        self.assertEqual(row, (1, 1))
+
+
+if __name__ == "__main__":
+    unittest.main()

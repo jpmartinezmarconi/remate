@@ -296,6 +296,9 @@ def dashboard():
         groups=groups,
         listed_groups=listed_groups,
         search=search,
+        pending_verification_count=User.query.filter(
+            or_(User.email_verified.is_(False), User.identity_approved.is_(False))
+        ).count(),
         min_start_time=(
             (datetime.now(timezone.utc) + timedelta(minutes=1))
             .astimezone(URUGUAY_TZ)
@@ -604,7 +607,24 @@ def send_winner_test_email():
 @private_area_required
 def registered_customers():
     users = User.query.order_by(User.created_at.desc(), User.id.desc()).all()
-    return render_template("private_customers.html", users=users)
+    pending_users = [
+        user for user in users if not user.email_verified or not user.identity_approved
+    ]
+    return render_template("private_customers.html", users=users, pending_users=pending_users)
+
+
+@private_area_bp.post("/clientes/<int:user_id>/aprobar-identidad")
+@private_area_required
+@csrf_protect
+def approve_customer_identity(user_id: int):
+    user = db.get_or_404(User, user_id)
+    if not user.email_verified:
+        flash("El cliente debe confirmar su correo antes de aprobar su identidad.", "warning")
+    elif not user.identity_approved:
+        user.identity_approved = True
+        db.session.commit()
+        flash("Identidad aprobada. El cliente ya puede ofertar.", "success")
+    return redirect(url_for("private_area.registered_customers"))
 
 
 @private_area_bp.post("/lotes")

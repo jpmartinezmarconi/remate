@@ -2959,7 +2959,7 @@ class PrivateAreaTest(unittest.TestCase):
             data={
                 "csrf_token": self.csrf_token(),
                 "full_name": "Complete Example",
-                "email": "complete@example.test",
+                "email": "incomplete@example.test",
                 "phone": "099123456",
                 "shipping_address": "18 de Julio 1000",
                 "city": "Montevideo",
@@ -2971,7 +2971,8 @@ class PrivateAreaTest(unittest.TestCase):
         with self.app.app_context():
             self.assertTrue(User.query.one().profile_complete)
 
-    def test_registration_collects_shipping_profile(self):
+    @patch("routes.auth.smtplib.SMTP")
+    def test_registration_collects_shipping_profile(self, smtp):
         response = self.client.post(
             "/auth/registro",
             data={
@@ -2987,11 +2988,13 @@ class PrivateAreaTest(unittest.TestCase):
             },
             follow_redirects=True,
         )
-        self.assertIn("Subastas que gané", response.get_data(as_text=True))
+        self.assertIn("Confirmá tu correo", response.get_data(as_text=True))
         with self.app.app_context():
             user = User.query.one()
             self.assertTrue(user.profile_complete)
             self.assertEqual(user.city, "Montevideo")
+            self.assertFalse(user.email_verified)
+            self.assertFalse(user.identity_approved)
 
 
 if __name__ == "__main__":

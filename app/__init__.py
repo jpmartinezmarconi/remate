@@ -2,7 +2,7 @@ import os
 from datetime import timedelta
 from datetime import datetime
 
-from flask import Flask, g, session
+from flask import Flask, g, request, session
 from flask_cors import CORS
 from flask_migrate import Migrate
 
@@ -61,6 +61,16 @@ def create_app(config_class=Config):
 
         user_id = session.get("user_id")
         g.current_user = db.session.get(User, user_id) if user_id else None
+        if g.current_user is not None and not g.current_user.email_verified:
+            session.pop("user_id", None)
+            g.current_user = None
+
+    @app.after_request
+    def protect_verification_link(response):
+        if request.endpoint == "auth.verify_email":
+            response.headers["Cache-Control"] = "no-store"
+            response.headers["Referrer-Policy"] = "no-referrer"
+        return response
 
     @app.context_processor
     def inject_template_helpers():

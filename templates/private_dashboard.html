@@ -19,6 +19,7 @@
     <a class="btn btn-outline-primary" href="{{ url_for('private_area.bid_history') }}">Historial de pujas</a>
     <a class="btn btn-outline-primary" href="{{ url_for('private_area.sales') }}">Ventas</a>
     <a class="btn btn-outline-primary" href="{{ url_for('private_area.registered_customers') }}">Clientes registrados</a>
+    <a class="btn btn-auction" href="{{ url_for('private_area.registered_customers') }}#verificaciones-pendientes">Verificaciones pendientes ({{ pending_verification_count }})</a>
   </nav>
 
   <section class="private-panel mb-4">

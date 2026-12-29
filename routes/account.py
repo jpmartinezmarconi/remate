@@ -30,7 +30,7 @@ from models.auction import Auction
 from models.auction_payment import AuctionPayment
 from models.bid import Bid
 from models.user import User
-from .auth import login_required
+from .auth import login_required, verification_email_notice, whatsapp_identity_url
 from .security import csrf_protect
 
 
@@ -165,6 +165,7 @@ def dashboard():
         payments=payments,
         payment_totals=payment_totals,
         telegram_enabled=bool(current_app.config.get("TELEGRAM_BOT_TOKEN")),
+        whatsapp_identity_url=whatsapp_identity_url(g.current_user),
     )
 
 
@@ -185,9 +186,17 @@ def update_profile():
         flash("Ese correo electrónico ya está asociado a otra cuenta.", "danger")
         return redirect(url_for("account.dashboard"))
 
+    email_changed = values["email"] != g.current_user.email
     for field, value in values.items():
         setattr(g.current_user, field, value)
+    if email_changed:
+        g.current_user.email_verified = False
+        g.current_user.verification_email_sent_at = None
+        g.current_user.email_verification_nonce = secrets.token_urlsafe(32)
     db.session.commit()
+    if email_changed:
+        verification_email_notice(g.current_user)
+        return redirect(url_for("auth.login"))
     flash("Tus datos se actualizaron correctamente.", "success")
     return redirect(url_for("account.dashboard"))
 
@@ -234,6 +243,9 @@ def unlink_telegram():
 @login_required
 @csrf_protect
 def pay_for_auction(auction_id: int):
+    if not g.current_user.identity_approved:
+        flash("Enviá tu documento por WhatsApp y esperá su aprobación antes de comprar.", "warning")
+        return redirect(url_for("account.dashboard"))
     auction = db.get_or_404(Auction, auction_id)
     if request.method == "POST":
         auction = db.session.execute(

@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block title %}Confirmar correo · Remate Martínez{% endblock %}
+{% block content %}
+<section class="container auth-wrap py-5"><div class="auth-card mx-auto">
+  <h1 class="h2">Confirmá tu correo</h1>
+  <p>Presioná el botón para confirmar tu dirección de correo electrónico.</p>
+  <form method="post">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <button class="btn btn-forest rounded-pill" type="submit">Confirmar correo</button>
+  </form>
+</div></section>
+{% endblock %}

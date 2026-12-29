@@ -89,6 +89,17 @@ class TelegramBotTest(unittest.TestCase):
         self.assertIn("Si quieres que te avisemos si han superado tu puja", page)
         self.assertIn("Avisos de pujas por Telegram", page)
 
+    def test_homepage_has_whatsapp_qr_and_contact_link(self):
+        response = self.client.get("/")
+        page = response.get_data(as_text=True)
+        section = page[page.index('class="container telegram-section"'):page.index('class="trust-strip"')]
+        self.assertIn('href="https://wa.me/59896164645"', section)
+        self.assertIn('src="/static/https_wa_me_59896164645.png"', section)
+        self.assertIn("Escaneá para abrir WhatsApp", section)
+        image = self.client.get("/static/https_wa_me_59896164645.png")
+        self.assertEqual(image.status_code, 200)
+        image.close()
+
     @patch("routes.telegram_bot.urlopen")
     def test_start_replies_and_links_to_site(self, mocked_urlopen):
         mocked_urlopen.return_value.__enter__.return_value.read.return_value = (
