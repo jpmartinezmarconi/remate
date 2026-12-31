@@ -11,25 +11,21 @@
         <a class="btn btn-auction btn-lg" href="#articulos">¡Hacé tu oferta! <span aria-hidden="true">→</span></a>
       </div>
       <div class="col-lg-5">
-        <div class="hero-visual{% if hero_auctions %} hero-slider{% endif %}"{% if hero_auctions %} data-hero-slider role="region" aria-label="Artículos destacados" aria-roledescription="carrusel"{% endif %}>
-          {% if hero_auctions %}
+        <div class="hero-visual{% if hero_slides %} hero-slider{% endif %}"{% if hero_slides %} data-hero-slider role="region" aria-label="Artículos destacados" aria-roledescription="carrusel"{% endif %}>
+          {% if hero_slides %}
             <div class="hero-slides">
-              {% for auction in hero_auctions %}
+              {% for auction, photo_src in hero_slides %}
                 <a class="hero-slide{% if loop.first %} is-active{% endif %}" href="{{ url_for('auction.detail', auction_id=auction.id) }}" aria-label="Ver artículo: {{ auction.title }}" aria-hidden="{{ 'false' if loop.first else 'true' }}"{% if not loop.first %} tabindex="-1"{% endif %}{% if not loop.first %} hidden{% endif %}>
-                  {% if cover_photos.get(auction.id) %}
-                    <img class="hero-photo" src="{{ cover_photos.get(auction.id) }}" alt="{{ auction.title }}"{% if not loop.first %} loading="lazy"{% endif %}>
-                  {% else %}
-                    <img class="hero-photo" src="{{ auction.image_url }}" alt="{{ auction.title }}" loading="{{ 'eager' if loop.first else 'lazy' }}">
-                  {% endif %}
+                  <img class="hero-photo" src="{{ photo_src }}" alt="{{ auction.title }}" loading="{{ 'eager' if loop.first else 'lazy' }}">
                   <span class="hero-visual-caption"><span>LOTE Nº {{ auction.display_lot_number }} · {{ auction.group_name }}</span><strong>{{ auction.title }}</strong></span>
                 </a>
               {% endfor %}
             </div>
-            {% if hero_auctions|length > 1 %}
+            {% if hero_slides|length > 1 %}
               <button class="hero-slider-arrow hero-slider-previous" type="button" data-hero-previous aria-label="Artículo anterior">‹</button>
               <button class="hero-slider-arrow hero-slider-next" type="button" data-hero-next aria-label="Artículo siguiente">›</button>
               <div class="hero-slider-dots" aria-label="Elegir artículo">
-                {% for auction in hero_auctions %}
+                {% for auction, photo_src in hero_slides %}
                   <button type="button" class="hero-slider-dot{% if loop.first %} is-active{% endif %}" data-hero-dot="{{ loop.index0 }}" aria-label="Ver {{ auction.title }}" aria-pressed="{{ 'true' if loop.first else 'false' }}"></button>
                 {% endfor %}
               </div>
@@ -221,7 +217,7 @@
 {% endblock %}
 {% block scripts %}
   {{ super() }}
-  {% if hero_auctions|length > 1 %}
+  {% if hero_slides|length > 1 %}
     <script src="{{ url_for('static', filename='home-slider.js') }}" defer></script>
   {% endif %}
 {% endblock %}

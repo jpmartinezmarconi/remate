@@ -24,7 +24,7 @@ from app.email_notifications import send_business_notification
 from models.auction import Auction
 from models.auction_favorite import AuctionFavorite
 from models.bid import Bid
-from models.auction_image import AuctionImage
+from models.auction_image import CAROUSEL_SIZE, AuctionImage
 from models.auction_outbid_notification import AuctionOutbidNotification
 from models.auction_reminder import AuctionReminder
 from .auth import login_required
@@ -66,6 +66,24 @@ def cover_photo_sources(auctions: list[Auction]) -> dict[int, str]:
         or url_for("private_area.photo", photo_id=photo_id)
         for auction_id, photo_id, cloud_url in rows
     }
+
+
+def chosen_hero_slides(now: datetime) -> list[tuple[Auction, str]]:
+    """Carousel photos picked in the private area, skipping finished lots."""
+    rows = (
+        db.session.query(Auction, AuctionImage.id, AuctionImage.cloud_url)
+        .join(Auction.photos)
+        .filter(
+            Auction.closes_at > now,
+            AuctionImage.carousel_position.isnot(None),
+        )
+        .order_by(AuctionImage.carousel_position)
+        .all()
+    )
+    return [
+        (auction, cloud_url or url_for("private_area.photo", photo_id=photo_id))
+        for auction, photo_id, cloud_url in rows
+    ]
 
 
 def bid_counts(auctions: list[Auction]) -> dict[int, int]:
@@ -171,7 +189,9 @@ def home():
         .order_by(Auction.group_name.asc(), Auction.closes_at.asc())
         .all()
     )
-    hero_auctions = (
+    hero_slides = chosen_hero_slides(now)
+    # Without a usable manual selection the carousel fills itself.
+    hero_auctions = [] if hero_slides else (
         Auction.query.filter(
             Auction.closes_at > now,
             or_(Auction.image_url.isnot(None), Auction.photos.any()),
@@ -181,7 +201,7 @@ def home():
             Auction.starts_at.asc(),
             Auction.closes_at.asc(),
         )
-        .limit(8)
+        .limit(CAROUSEL_SIZE)
         .all()
     )
     favorite_auction_ids = _favorite_auction_ids(
@@ -203,11 +223,16 @@ def home():
         auction.id: auction
         for auction in auctions + hero_auctions + favorite_auctions + recent_auctions
     }.values())
+    cover_photos = cover_photo_sources(card_auctions)
+    hero_slides = hero_slides or [
+        (auction, cover_photos.get(auction.id) or auction.image_url)
+        for auction in hero_auctions
+    ]
     return render_template(
         "home.html",
         auctions=auctions,
-        hero_auctions=hero_auctions,
-        cover_photos=cover_photo_sources(card_auctions),
+        hero_slides=hero_slides,
+        cover_photos=cover_photos,
         bid_counts=bid_counts(card_auctions),
         favorite_auctions=favorite_auctions,
         favorite_auction_ids=favorite_auction_ids,

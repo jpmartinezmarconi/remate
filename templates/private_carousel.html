@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block title %}Carrusel de fotos · Área privada{% endblock %}
+{% block content %}
+<section class="container private-page">
+  <div class="private-header">
+    <div><span class="section-kicker">ADMINISTRACIÓN</span><h1>Carrusel de fotos</h1><p>Hacé clic en hasta {{ carousel_size }} fotos, en el orden en que querés verlas en la portada.</p></div>
+    <a class="btn btn-outline-primary" href="{{ url_for('private_area.dashboard') }}">Volver al panel</a>
+  </div>
+
+  {% if photos %}
+    <div data-carousel-picker data-max="{{ carousel_size }}">
+      <form class="private-panel mb-4" method="post" action="{{ url_for('private_area.save_carousel') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <h2>Orden del carrusel (<span data-carousel-count>{{ selected_ids|length }}</span> de {{ carousel_size }})</h2>
+        <p class="text-secondary">Usá las flechas para cambiar el orden y la ✕ para quitar una foto. Si no elegís ninguna, la portada arma el carrusel automáticamente.</p>
+        <ol class="carousel-order" data-carousel-order>
+          {% for photo_id in selected_ids %}
+            <li><input type="hidden" name="photo_ids" value="{{ photo_id }}"></li>
+          {% endfor %}
+        </ol>
+        <p class="fw-bold mb-2" role="status" data-carousel-status></p>
+        <button class="btn btn-auction" type="submit">Guardar carrusel</button>
+      </form>
+
+      <h2>Fotos de tus lotes</h2>
+      <p class="text-secondary">Aparecen las fotos de los lotes activos y próximos. Cuando un lote finaliza, sus fotos se ocultan solas de la portada.</p>
+      <ul class="carousel-photos">
+        {% for photo in photos %}
+          <li>
+            <button class="carousel-photo" type="button" data-photo-id="{{ photo.id }}" aria-pressed="false">
+              <img src="{{ photo.cloud_url or url_for('private_area.photo', photo_id=photo.id) }}" alt="" loading="lazy">
+              <span class="carousel-photo-number" data-carousel-number hidden></span>
+              <span class="carousel-photo-caption"><small>Lote Nº {{ photo.Auction.display_lot_number }}</small>{{ photo.Auction.title }}</span>
+            </button>
+          </li>
+        {% endfor %}
+      </ul>
+    </div>
+  {% else %}
+    <p>No hay fotos en lotes activos o próximos. Agregá fotos a un lote para armar el carrusel.</p>
+  {% endif %}
+</section>
+{% endblock %}
+{% block scripts %}
+  <script src="{{ url_for('static', filename='carousel-picker.js') }}" defer></script>
+{% endblock %}

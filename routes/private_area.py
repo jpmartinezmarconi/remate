@@ -41,7 +41,7 @@ from models.auction_closing_reminder import AuctionClosingReminder
 from models.auction_completion_notification import AuctionCompletionNotification
 from models.auction_favorite import AuctionFavorite
 from models.auction_group import AuctionGroup
-from models.auction_image import AuctionImage
+from models.auction_image import CAROUSEL_SIZE, AuctionImage
 from models.auction_outbid_notification import AuctionOutbidNotification
 from models.auction_payment import AuctionPayment
 from models.bid import Bid
@@ -1544,6 +1544,72 @@ def update_home_feature(auction_id: int):
     db.session.commit()
     flash("Se actualizó la selección de portada.", "success")
     return redirect(url_for("private_area.dashboard"))
+
+
+def _carousel_candidates() -> list:
+    """Photos of active or upcoming lots: the only ones the home page can show."""
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    return db.session.execute(
+        db.select(
+            AuctionImage.id,
+            AuctionImage.cloud_url,
+            AuctionImage.carousel_position,
+            Auction,
+        )
+        .join(AuctionImage.auction)
+        .where(Auction.closes_at > now)
+        .order_by(Auction.group_name, Auction.id, AuctionImage.id)
+    ).all()
+
+
+@private_area_bp.get("/carrusel")
+@private_area_required
+def carousel():
+    photos = _carousel_candidates()
+    selected = sorted(
+        (photo for photo in photos if photo.carousel_position is not None),
+        key=lambda photo: photo.carousel_position,
+    )
+    return render_template(
+        "private_carousel.html",
+        photos=photos,
+        selected_ids=[photo.id for photo in selected],
+        carousel_size=CAROUSEL_SIZE,
+    )
+
+
+@private_area_bp.post("/carrusel")
+@private_area_required
+@csrf_protect
+def save_carousel():
+    available = {str(photo.id): photo.id for photo in _carousel_candidates()}
+    chosen = request.form.getlist("photo_ids")
+    if len(chosen) > CAROUSEL_SIZE:
+        flash(f"El carrusel admite como máximo {CAROUSEL_SIZE} fotos.", "danger")
+    elif len(set(chosen)) != len(chosen) or not set(chosen) <= available.keys():
+        flash(
+            "Alguna foto ya no está disponible. Revisá la selección y guardá de nuevo.",
+            "danger",
+        )
+    else:
+        db.session.execute(
+            db.update(AuctionImage)
+            .where(AuctionImage.carousel_position.is_not(None))
+            .values(carousel_position=None)
+        )
+        for position, photo_id in enumerate(chosen, start=1):
+            db.session.execute(
+                db.update(AuctionImage)
+                .where(AuctionImage.id == available[photo_id])
+                .values(carousel_position=position)
+            )
+        db.session.commit()
+        flash(
+            "Se guardó el carrusel de fotos." if chosen
+            else "La portada vuelve a mostrar el carrusel automático.",
+            "success",
+        )
+    return redirect(url_for("private_area.carousel"))
 
 
 @private_area_bp.get("/fotos/<int:photo_id>")

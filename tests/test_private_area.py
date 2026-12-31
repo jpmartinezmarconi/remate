@@ -3,6 +3,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 import csv
 import json
+import re
 import unittest
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
@@ -206,6 +207,59 @@ class PrivateAreaTest(unittest.TestCase):
         for auction_id in auction_ids:
             self.assertIn(f'href="/subasta/{auction_id}"', page)
         self.assertIn("home-slider.js", page)
+
+    def test_chosen_carousel_photos_keep_order_and_hide_finished_lots(self):
+        self.login()
+        self.create_lot("CAR-01")
+        self.create_lot("CAR-02")
+        with self.app.app_context():
+            first, second = Auction.query.order_by(Auction.id.asc()).all()
+            for auction, name in ((first, "a"), (first, "b"), (second, "c")):
+                auction.photos.append(AuctionImage(
+                    filename=f"{name}.png", content_type="image/png",
+                    cloud_url=f"https://example.test/{name}.png",
+                ))
+            db.session.commit()
+            ids = {
+                photo.filename[0]: str(photo.id)
+                for photo in AuctionImage.query.filter(
+                    AuctionImage.cloud_url.like("https://example.test/%")
+                )
+            }
+            first_id = first.id
+
+        def save(photo_ids):
+            return self.client.post("/area-privada/carrusel", data={
+                "csrf_token": self.csrf_token(), "photo_ids": photo_ids,
+            }, follow_redirects=True)
+
+        def slides():
+            page = self.client.get("/").get_data(as_text=True)
+            return re.findall(r'class="hero-photo" src="([^"]+)"', page)
+
+        save([ids["c"], ids["a"], ids["b"]])
+        expected = [f"https://example.test/{name}.png" for name in "cab"]
+        self.assertEqual(slides(), expected)
+
+        for invalid in ([ids["a"], ids["a"]], ["999999"], [ids["a"]] * 9):
+            save(invalid)
+            self.assertEqual(slides(), expected)
+
+        with self.app.app_context():
+            db.session.get(Auction, first_id).closes_at = (
+                datetime.now(timezone.utc) - timedelta(minutes=1)
+            )
+            db.session.commit()
+        self.assertEqual(slides(), ["https://example.test/c.png"])
+        picker = self.client.get("/area-privada/carrusel").get_data(as_text=True)
+        self.assertNotIn("https://example.test/a.png", picker)
+
+        save([])
+        with self.app.app_context():
+            self.assertEqual(
+                AuctionImage.query.filter(AuctionImage.carousel_position.isnot(None)).count(),
+                0,
+            )
 
     def test_active_page_aggregates_bid_counts_in_one_query(self):
         self.login()
